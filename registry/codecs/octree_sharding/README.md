@@ -29,10 +29,11 @@ chunk.  For a sparse array that index can be larger than the data: a shard of
 32³ inner chunks) and nothing for absent ones.
 
 The run table records a grouping of the chunks that the writer chose, such as
-octree leaves of about equal weight.  Consumers that work in bounded units
+octree leaves aimed at one target weight.  Consumers that work in bounded units
 (GPU batches, graph partitions) can take whole runs, and a reader can fetch a
-run's wanted chunks with one byte range, or merge the ranges of nearby runs.  A `sharding_indexed` writer may also
-store its chunks in Z-order, but its index cannot record the grouping.
+run's wanted chunks with one byte range, or merge the ranges of nearby runs.
+A `sharding_indexed` writer may also store its chunks in Z-order, but its index
+cannot record the grouping.
 
 On a clustered point cloud of 2 M points in a 128³ grid of cells, with one
 inner chunk per cell (the points' float32 coordinates, zstd), sharded 16³
@@ -401,7 +402,7 @@ An array named `octree_sharding` holds index version 3 only.
 ## Implementations
 
 - Python: [zarr-octree](https://github.com/Andrew-Keenlyside/zarr-octree), a
-  codec for zarr-python 3.2 and later, registered through its `zarr.codecs`
+  codec for zarr-python 3.2 to 3.4, registered through its `zarr.codecs`
   entry point.
 
 ## References
