@@ -4,21 +4,41 @@
  "cells": 443377,
  "grid": 128,
  "shard_cells": 16,
+ "connections": 10,
  "stores": {
   "indexed": {
+   "write_seconds": 121.73987746238708,
    "shards": 512,
    "bytes": 63981660,
    "index_bytes": 33556480
   },
   "indexed-zorder": {
+   "write_seconds": 124.66786527633667,
    "shards": 512,
    "bytes": 63981660,
    "index_bytes": 33556480
   },
   "octree": {
+   "write_seconds": 124.06065011024475,
    "shards": 512,
    "bytes": 33112202,
-   "index_bytes": 2687022
+   "index_bytes": 2687022,
+   "runs": {
+    "count": 694,
+    "median_bytes": 21237.5,
+    "max_bytes": 344600.0
+   }
+  },
+  "octree-8k": {
+   "write_seconds": 120.13492846488953,
+   "shards": 512,
+   "bytes": 33160586,
+   "index_bytes": 2735406,
+   "runs": {
+    "count": 4726,
+    "median_bytes": 4825.5,
+    "max_bytes": 29607.0
+   }
   }
  },
  "queries": {
@@ -27,7 +47,7 @@
     "size": 2,
     "gets": 2,
     "bytes": 66540,
-    "seconds": 0.04654965968802571,
+    "seconds": 0.0459280121140182,
     "merged_ranges": 1,
     "shards": 1
    },
@@ -35,7 +55,7 @@
     "size": 2,
     "gets": 2,
     "bytes": 74710,
-    "seconds": 0.044393975753337145,
+    "seconds": 0.045575283002108335,
     "merged_ranges": 7,
     "shards": 1
    },
@@ -43,7 +63,7 @@
     "size": 2,
     "gets": 2,
     "bytes": 65832,
-    "seconds": 0.0430716909468174,
+    "seconds": 0.04349688906222582,
     "merged_ranges": 3,
     "shards": 1
    },
@@ -51,7 +71,7 @@
     "size": 2,
     "gets": 2,
     "bytes": 184034,
-    "seconds": 0.04627964831888676,
+    "seconds": 0.04592151986435056,
     "merged_ranges": 8,
     "shards": 1
    },
@@ -59,7 +79,7 @@
     "size": 2,
     "gets": 2,
     "bytes": 66374,
-    "seconds": 0.04442186886444688,
+    "seconds": 0.04493654100224376,
     "merged_ranges": 4,
     "shards": 1
    },
@@ -67,7 +87,7 @@
     "size": 2,
     "gets": 2,
     "bytes": 955839,
-    "seconds": 0.053622919134795666,
+    "seconds": 0.05400128196924925,
     "merged_ranges": 2,
     "shards": 1
    },
@@ -75,7 +95,7 @@
     "size": 2,
     "gets": 2,
     "bytes": 77369,
-    "seconds": 0.044695086777210236,
+    "seconds": 0.04500152403488755,
     "merged_ranges": 4,
     "shards": 1
    },
@@ -83,7 +103,7 @@
     "size": 2,
     "gets": 2,
     "bytes": 66134,
-    "seconds": 0.04470235016196966,
+    "seconds": 0.04380633635446429,
     "merged_ranges": 3,
     "shards": 1
    },
@@ -91,7 +111,7 @@
     "size": 2,
     "gets": 2,
     "bytes": 68808,
-    "seconds": 0.044374780263751745,
+    "seconds": 0.04489664500579238,
     "merged_ranges": 7,
     "shards": 1
    },
@@ -99,7 +119,7 @@
     "size": 2,
     "gets": 2,
     "bytes": 77432,
-    "seconds": 0.04413561662659049,
+    "seconds": 0.04509826796129346,
     "merged_ranges": 2,
     "shards": 1
    },
@@ -107,7 +127,7 @@
     "size": 8,
     "gets": 2,
     "bytes": 369731,
-    "seconds": 0.12327828677371144,
+    "seconds": 0.15099276090040803,
     "merged_ranges": 56,
     "shards": 1
    },
@@ -115,7 +135,7 @@
     "size": 8,
     "gets": 4,
     "bytes": 280340,
-    "seconds": 0.12003884138539433,
+    "seconds": 0.12799234502017498,
     "merged_ranges": 42,
     "shards": 2
    },
@@ -123,7 +143,7 @@
     "size": 8,
     "gets": 4,
     "bytes": 235653,
-    "seconds": 0.11122699873521924,
+    "seconds": 0.13092361809685826,
     "merged_ranges": 105,
     "shards": 2
    },
@@ -131,7 +151,7 @@
     "size": 8,
     "gets": 4,
     "bytes": 627989,
-    "seconds": 0.1197507050819695,
+    "seconds": 0.14005595818161964,
     "merged_ranges": 149,
     "shards": 2
    },
@@ -139,7 +159,7 @@
     "size": 8,
     "gets": 16,
     "bytes": 524987,
-    "seconds": 0.08492668718099594,
+    "seconds": 0.0942630609497428,
     "merged_ranges": 9,
     "shards": 8
    },
@@ -147,7 +167,7 @@
     "size": 8,
     "gets": 4,
     "bytes": 1100002,
-    "seconds": 0.12534430110827088,
+    "seconds": 0.15045451978221536,
     "merged_ranges": 194,
     "shards": 2
    },
@@ -155,7 +175,7 @@
     "size": 8,
     "gets": 4,
     "bytes": 749784,
-    "seconds": 0.13659512344747782,
+    "seconds": 0.15773281082510948,
     "merged_ranges": 176,
     "shards": 2
    },
@@ -163,7 +183,7 @@
     "size": 8,
     "gets": 2,
     "bytes": 1691764,
-    "seconds": 0.14221706287935376,
+    "seconds": 0.17605353519320488,
     "merged_ranges": 88,
     "shards": 1
    },
@@ -171,7 +191,7 @@
     "size": 8,
     "gets": 16,
     "bytes": 704944,
-    "seconds": 0.11700771888718009,
+    "seconds": 0.14052547933533788,
     "merged_ranges": 176,
     "shards": 8
    },
@@ -179,7 +199,7 @@
     "size": 8,
     "gets": 4,
     "bytes": 694732,
-    "seconds": 0.12193444091826677,
+    "seconds": 0.1401035781018436,
     "merged_ranges": 88,
     "shards": 2
    },
@@ -187,7 +207,7 @@
     "size": 32,
     "gets": 53,
     "bytes": 4901789,
-    "seconds": 5.77307988377288,
+    "seconds": 4.8324520057067275,
     "merged_ranges": 1121,
     "shards": 27
    },
@@ -195,7 +215,7 @@
     "size": 32,
     "gets": 34,
     "bytes": 4500359,
-    "seconds": 4.935752626042813,
+    "seconds": 4.469492685981095,
     "merged_ranges": 721,
     "shards": 18
    },
@@ -203,7 +223,7 @@
     "size": 32,
     "gets": 53,
     "bytes": 5847869,
-    "seconds": 4.960648710373789,
+    "seconds": 5.056042525917292,
     "merged_ranges": 379,
     "shards": 27
    },
@@ -211,7 +231,7 @@
     "size": 32,
     "gets": 53,
     "bytes": 5720116,
-    "seconds": 4.2975405333563685,
+    "seconds": 4.307640300132334,
     "merged_ranges": 561,
     "shards": 27
    },
@@ -219,7 +239,7 @@
     "size": 32,
     "gets": 53,
     "bytes": 2176479,
-    "seconds": 3.3636256572790444,
+    "seconds": 3.8253791090101004,
     "merged_ranges": 294,
     "shards": 27
    },
@@ -227,7 +247,7 @@
     "size": 32,
     "gets": 53,
     "bytes": 6373230,
-    "seconds": 4.943299941252917,
+    "seconds": 4.9760104236193,
     "merged_ranges": 1250,
     "shards": 27
    },
@@ -235,7 +255,7 @@
     "size": 32,
     "gets": 53,
     "bytes": 5733498,
-    "seconds": 5.588432671967894,
+    "seconds": 5.714318451937288,
     "merged_ranges": 869,
     "shards": 27
    },
@@ -243,7 +263,7 @@
     "size": 32,
     "gets": 53,
     "bytes": 3493893,
-    "seconds": 4.85176679585129,
+    "seconds": 4.4417529799975455,
     "merged_ranges": 961,
     "shards": 27
    },
@@ -251,7 +271,7 @@
     "size": 32,
     "gets": 53,
     "bytes": 6665989,
-    "seconds": 6.234340905677527,
+    "seconds": 5.410569103900343,
     "merged_ranges": 2279,
     "shards": 27
    },
@@ -259,7 +279,7 @@
     "size": 32,
     "gets": 53,
     "bytes": 5752251,
-    "seconds": 5.551555664744228,
+    "seconds": 4.5737884868867695,
     "merged_ranges": 1227,
     "shards": 27
    }
@@ -269,7 +289,7 @@
     "size": 2,
     "gets": 2,
     "bytes": 66540,
-    "seconds": 0.04516365611925721,
+    "seconds": 0.04672563495114446,
     "merged_ranges": 1,
     "shards": 1
    },
@@ -277,7 +297,7 @@
     "size": 2,
     "gets": 2,
     "bytes": 83882,
-    "seconds": 0.04438459128141403,
+    "seconds": 0.04514812212437391,
     "merged_ranges": 2,
     "shards": 1
    },
@@ -285,7 +305,7 @@
     "size": 2,
     "gets": 2,
     "bytes": 65960,
-    "seconds": 0.04296975117176771,
+    "seconds": 0.04363509127870202,
     "merged_ranges": 2,
     "shards": 1
    },
@@ -293,7 +313,7 @@
     "size": 2,
     "gets": 2,
     "bytes": 107127,
-    "seconds": 0.044284479692578316,
+    "seconds": 0.04519153479486704,
     "merged_ranges": 8,
     "shards": 1
    },
@@ -301,7 +321,7 @@
     "size": 2,
     "gets": 2,
     "bytes": 66196,
-    "seconds": 0.044046611059457064,
+    "seconds": 0.044938985258340836,
     "merged_ranges": 4,
     "shards": 1
    },
@@ -309,7 +329,7 @@
     "size": 2,
     "gets": 2,
     "bytes": 206556,
-    "seconds": 0.04557229904457927,
+    "seconds": 0.04612056678161025,
     "merged_ranges": 8,
     "shards": 1
    },
@@ -317,7 +337,7 @@
     "size": 2,
     "gets": 2,
     "bytes": 79633,
-    "seconds": 0.044708482921123505,
+    "seconds": 0.045324698090553284,
     "merged_ranges": 4,
     "shards": 1
    },
@@ -325,7 +345,7 @@
     "size": 2,
     "gets": 2,
     "bytes": 65825,
-    "seconds": 0.0437577529810369,
+    "seconds": 0.043843336403369904,
     "merged_ranges": 5,
     "shards": 1
    },
@@ -333,7 +353,7 @@
     "size": 2,
     "gets": 2,
     "bytes": 69659,
-    "seconds": 0.04431555001065135,
+    "seconds": 0.044966848101466894,
     "merged_ranges": 7,
     "shards": 1
    },
@@ -341,7 +361,7 @@
     "size": 2,
     "gets": 2,
     "bytes": 68628,
-    "seconds": 0.04506782442331314,
+    "seconds": 0.045144365169107914,
     "merged_ranges": 7,
     "shards": 1
    },
@@ -349,7 +369,7 @@
     "size": 8,
     "gets": 2,
     "bytes": 352870,
-    "seconds": 0.12374579114839435,
+    "seconds": 0.16522688092663884,
     "merged_ranges": 132,
     "shards": 1
    },
@@ -357,7 +377,7 @@
     "size": 8,
     "gets": 4,
     "bytes": 257115,
-    "seconds": 0.13032333878800273,
+    "seconds": 0.13643892295658588,
     "merged_ranges": 42,
     "shards": 2
    },
@@ -365,7 +385,7 @@
     "size": 8,
     "gets": 4,
     "bytes": 267730,
-    "seconds": 0.11808902490884066,
+    "seconds": 0.13411247869953513,
     "merged_ranges": 62,
     "shards": 2
    },
@@ -373,7 +393,7 @@
     "size": 8,
     "gets": 4,
     "bytes": 452272,
-    "seconds": 0.1228201980702579,
+    "seconds": 0.14282390009611845,
     "merged_ranges": 150,
     "shards": 2
    },
@@ -381,7 +401,7 @@
     "size": 8,
     "gets": 16,
     "bytes": 525132,
-    "seconds": 0.08559335535392165,
+    "seconds": 0.09079078258946538,
     "merged_ranges": 9,
     "shards": 8
    },
@@ -389,7 +409,7 @@
     "size": 8,
     "gets": 4,
     "bytes": 1305983,
-    "seconds": 0.13351353211328387,
+    "seconds": 0.15719718392938375,
     "merged_ranges": 194,
     "shards": 2
    },
@@ -397,7 +417,7 @@
     "size": 8,
     "gets": 4,
     "bytes": 658773,
-    "seconds": 0.11691687628626823,
+    "seconds": 0.1497599007561803,
     "merged_ranges": 88,
     "shards": 2
    },
@@ -405,7 +425,7 @@
     "size": 8,
     "gets": 2,
     "bytes": 861324,
-    "seconds": 0.1239561690017581,
+    "seconds": 0.16400340991094708,
     "merged_ranges": 176,
     "shards": 1
    },
@@ -413,7 +433,7 @@
     "size": 8,
     "gets": 16,
     "bytes": 828574,
-    "seconds": 0.11773779103532434,
+    "seconds": 0.13864170387387276,
     "merged_ranges": 90,
     "shards": 8
    },
@@ -421,7 +441,7 @@
     "size": 8,
     "gets": 4,
     "bytes": 686788,
-    "seconds": 0.11871025199070573,
+    "seconds": 0.14106542291119695,
     "merged_ranges": 70,
     "shards": 2
    },
@@ -429,7 +449,7 @@
     "size": 32,
     "gets": 53,
     "bytes": 5254453,
-    "seconds": 6.778400741983205,
+    "seconds": 4.8083034488372505,
     "merged_ranges": 1673,
     "shards": 27
    },
@@ -437,7 +457,7 @@
     "size": 32,
     "gets": 34,
     "bytes": 3704178,
-    "seconds": 5.961333720944822,
+    "seconds": 4.341186192817986,
     "merged_ranges": 628,
     "shards": 18
    },
@@ -445,7 +465,7 @@
     "size": 32,
     "gets": 53,
     "bytes": 5680296,
-    "seconds": 6.793518251273781,
+    "seconds": 5.023184211924672,
     "merged_ranges": 688,
     "shards": 27
    },
@@ -453,7 +473,7 @@
     "size": 32,
     "gets": 53,
     "bytes": 5500387,
-    "seconds": 5.731375620234758,
+    "seconds": 4.55223383102566,
     "merged_ranges": 677,
     "shards": 27
    },
@@ -461,7 +481,7 @@
     "size": 32,
     "gets": 53,
     "bytes": 2254968,
-    "seconds": 4.6360995708964765,
+    "seconds": 3.722224611788988,
     "merged_ranges": 529,
     "shards": 27
    },
@@ -469,7 +489,7 @@
     "size": 32,
     "gets": 53,
     "bytes": 6159699,
-    "seconds": 6.019568318966776,
+    "seconds": 5.148688920773566,
     "merged_ranges": 722,
     "shards": 27
    },
@@ -477,7 +497,7 @@
     "size": 32,
     "gets": 53,
     "bytes": 5769096,
-    "seconds": 6.948267253115773,
+    "seconds": 5.328550365753472,
     "merged_ranges": 1232,
     "shards": 27
    },
@@ -485,7 +505,7 @@
     "size": 32,
     "gets": 53,
     "bytes": 3422562,
-    "seconds": 5.287786839064211,
+    "seconds": 4.381901885382831,
     "merged_ranges": 1573,
     "shards": 27
    },
@@ -493,7 +513,7 @@
     "size": 32,
     "gets": 53,
     "bytes": 7504741,
-    "seconds": 6.082572821993381,
+    "seconds": 5.4559265789575875,
     "merged_ranges": 1424,
     "shards": 27
    },
@@ -501,7 +521,7 @@
     "size": 32,
     "gets": 53,
     "bytes": 5582273,
-    "seconds": 4.516235827002674,
+    "seconds": 4.6068681459873915,
     "merged_ranges": 1128,
     "shards": 27
    }
@@ -510,112 +530,112 @@
    {
     "size": 2,
     "gets": 2,
-    "bytes": 37896,
-    "seconds": 0.0460552959702909,
+    "bytes": 37900,
+    "seconds": 0.046039193868637085,
     "merged_ranges": 1,
     "shards": 1
    },
    {
     "size": 2,
     "gets": 2,
-    "bytes": 55238,
-    "seconds": 0.0461689718067646,
+    "bytes": 55242,
+    "seconds": 0.04574279999360442,
     "merged_ranges": 2,
     "shards": 1
    },
    {
     "size": 2,
     "gets": 2,
-    "bytes": 37316,
-    "seconds": 0.04384556086733937,
+    "bytes": 37320,
+    "seconds": 0.04389378195628524,
     "merged_ranges": 2,
     "shards": 1
    },
    {
     "size": 2,
     "gets": 2,
-    "bytes": 78483,
-    "seconds": 0.04577122861519456,
+    "bytes": 78487,
+    "seconds": 0.04572212090715766,
     "merged_ranges": 8,
     "shards": 1
    },
    {
     "size": 2,
     "gets": 2,
-    "bytes": 37552,
-    "seconds": 0.04497662279754877,
+    "bytes": 37556,
+    "seconds": 0.04539625300094485,
     "merged_ranges": 4,
     "shards": 1
    },
    {
     "size": 2,
-    "gets": 3,
-    "bytes": 45083,
-    "seconds": 0.046714985743165016,
+    "gets": 2,
+    "bytes": 177916,
+    "seconds": 0.04663797002285719,
     "merged_ranges": 8,
     "shards": 1
    },
    {
     "size": 2,
     "gets": 2,
-    "bytes": 50989,
-    "seconds": 0.047034872230142355,
+    "bytes": 50993,
+    "seconds": 0.04567756690084934,
     "merged_ranges": 4,
     "shards": 1
    },
    {
     "size": 2,
     "gets": 2,
-    "bytes": 37181,
-    "seconds": 0.045003924053162336,
+    "bytes": 37185,
+    "seconds": 0.04435680992901325,
     "merged_ranges": 5,
     "shards": 1
    },
    {
     "size": 2,
     "gets": 2,
-    "bytes": 41015,
-    "seconds": 0.04633366409689188,
+    "bytes": 41019,
+    "seconds": 0.04531934717670083,
     "merged_ranges": 7,
     "shards": 1
    },
    {
     "size": 2,
     "gets": 2,
-    "bytes": 39984,
-    "seconds": 0.045280208345502615,
+    "bytes": 39988,
+    "seconds": 0.04540227400138974,
     "merged_ranges": 7,
     "shards": 1
    },
    {
     "size": 8,
-    "gets": 9,
-    "bytes": 185254,
-    "seconds": 0.12988697784021497,
+    "gets": 2,
+    "bytes": 324230,
+    "seconds": 0.14883215073496103,
     "merged_ranges": 132,
     "shards": 1
    },
    {
     "size": 8,
     "gets": 4,
-    "bytes": 199827,
-    "seconds": 0.1072293370962143,
+    "bytes": 199835,
+    "seconds": 0.1374408551491797,
     "merged_ranges": 42,
     "shards": 2
    },
    {
     "size": 8,
     "gets": 4,
-    "bytes": 210442,
-    "seconds": 0.10478537809103727,
+    "bytes": 210450,
+    "seconds": 0.13105263281613588,
     "merged_ranges": 62,
     "shards": 2
    },
    {
     "size": 8,
-    "gets": 7,
-    "bytes": 353207,
-    "seconds": 0.10508254077285528,
+    "gets": 4,
+    "bytes": 394992,
+    "seconds": 0.14463146030902863,
     "merged_ranges": 150,
     "shards": 2
    },
@@ -623,127 +643,369 @@
     "size": 8,
     "gets": 16,
     "bytes": 56889,
-    "seconds": 0.06868208991363645,
+    "seconds": 0.09526062477380037,
     "merged_ranges": 9,
     "shards": 8
    },
    {
     "size": 8,
-    "gets": 11,
-    "bytes": 622970,
-    "seconds": 0.11500328918918967,
+    "gets": 4,
+    "bytes": 1248703,
+    "seconds": 0.14915331127122045,
     "merged_ranges": 194,
     "shards": 2
    },
    {
     "size": 8,
-    "gets": 6,
-    "bytes": 455986,
-    "seconds": 0.11633025296032429,
+    "gets": 4,
+    "bytes": 601493,
+    "seconds": 0.1563750640489161,
     "merged_ranges": 88,
     "shards": 2
    },
    {
     "size": 8,
-    "gets": 12,
-    "bytes": 791520,
-    "seconds": 0.141318139154464,
+    "gets": 2,
+    "bytes": 832684,
+    "seconds": 0.16613870160654187,
     "merged_ranges": 176,
     "shards": 1
    },
    {
     "size": 8,
     "gets": 16,
-    "bytes": 599422,
-    "seconds": 0.11354907602071762,
+    "bytes": 599454,
+    "seconds": 0.14077144488692284,
     "merged_ranges": 90,
     "shards": 8
    },
    {
     "size": 8,
-    "gets": 7,
-    "bytes": 357792,
-    "seconds": 0.11333122290670872,
+    "gets": 4,
+    "bytes": 629508,
+    "seconds": 0.14207474794238806,
     "merged_ranges": 70,
     "shards": 2
    },
    {
     "size": 32,
-    "gets": 70,
-    "bytes": 4065473,
-    "seconds": 4.628367027267814,
+    "gets": 54,
+    "bytes": 4438121,
+    "seconds": 4.756144362967461,
     "merged_ranges": 1673,
     "shards": 27
    },
    {
     "size": 32,
-    "gets": 56,
-    "bytes": 2698120,
-    "seconds": 4.631787764839828,
+    "gets": 36,
+    "bytes": 3103189,
+    "seconds": 4.3051998862065375,
     "merged_ranges": 628,
     "shards": 18
    },
    {
     "size": 32,
-    "gets": 82,
-    "bytes": 4784806,
-    "seconds": 5.561249795835465,
+    "gets": 54,
+    "bytes": 4791222,
+    "seconds": 4.932951118797064,
     "merged_ranges": 688,
     "shards": 27
    },
    {
     "size": 32,
-    "gets": 78,
-    "bytes": 4208929,
-    "seconds": 4.734225628897548,
+    "gets": 54,
+    "bytes": 4417522,
+    "seconds": 4.603429791051894,
     "merged_ranges": 677,
     "shards": 27
    },
    {
     "size": 32,
-    "gets": 55,
-    "bytes": 912737,
-    "seconds": 3.629083574283868,
+    "gets": 54,
+    "bytes": 951435,
+    "seconds": 3.477928401902318,
     "merged_ranges": 529,
     "shards": 27
    },
    {
     "size": 32,
-    "gets": 81,
-    "bytes": 4782558,
-    "seconds": 4.775893263053149,
+    "gets": 54,
+    "bytes": 5246366,
+    "seconds": 4.5297956662252545,
     "merged_ranges": 722,
     "shards": 27
    },
    {
     "size": 32,
-    "gets": 78,
-    "bytes": 4814963,
-    "seconds": 5.405949234962463,
+    "gets": 54,
+    "bytes": 4880022,
+    "seconds": 5.0853869169950485,
     "merged_ranges": 1232,
     "shards": 27
    },
    {
     "size": 32,
-    "gets": 61,
-    "bytes": 2389382,
-    "seconds": 4.365066633094102,
+    "gets": 54,
+    "bytes": 2394667,
+    "seconds": 4.217187039088458,
     "merged_ranges": 1573,
     "shards": 27
    },
    {
     "size": 32,
-    "gets": 91,
-    "bytes": 5992319,
-    "seconds": 5.488498668186367,
+    "gets": 54,
+    "bytes": 6720701,
+    "seconds": 5.276217930950224,
     "merged_ranges": 1424,
     "shards": 27
    },
    {
     "size": 32,
-    "gets": 78,
-    "bytes": 4497223,
-    "seconds": 4.7634796388447285,
+    "gets": 54,
+    "bytes": 4499408,
+    "seconds": 4.590526227839291,
+    "merged_ranges": 1128,
+    "shards": 27
+   }
+  ],
+  "octree-8k": [
+   {
+    "size": 2,
+    "gets": 2,
+    "bytes": 37900,
+    "seconds": 0.04581542871892452,
+    "merged_ranges": 1,
+    "shards": 1
+   },
+   {
+    "size": 2,
+    "gets": 2,
+    "bytes": 55242,
+    "seconds": 0.045134455896914005,
+    "merged_ranges": 2,
+    "shards": 1
+   },
+   {
+    "size": 2,
+    "gets": 2,
+    "bytes": 37320,
+    "seconds": 0.04371896991506219,
+    "merged_ranges": 2,
+    "shards": 1
+   },
+   {
+    "size": 2,
+    "gets": 2,
+    "bytes": 78487,
+    "seconds": 0.04541520867496729,
+    "merged_ranges": 8,
+    "shards": 1
+   },
+   {
+    "size": 2,
+    "gets": 2,
+    "bytes": 37556,
+    "seconds": 0.04452788503840566,
+    "merged_ranges": 4,
+    "shards": 1
+   },
+   {
+    "size": 2,
+    "gets": 2,
+    "bytes": 177916,
+    "seconds": 0.04657762497663498,
+    "merged_ranges": 8,
+    "shards": 1
+   },
+   {
+    "size": 2,
+    "gets": 2,
+    "bytes": 50993,
+    "seconds": 0.04554521571844816,
+    "merged_ranges": 4,
+    "shards": 1
+   },
+   {
+    "size": 2,
+    "gets": 2,
+    "bytes": 37185,
+    "seconds": 0.04409738862887025,
+    "merged_ranges": 5,
+    "shards": 1
+   },
+   {
+    "size": 2,
+    "gets": 2,
+    "bytes": 41019,
+    "seconds": 0.04544135881587863,
+    "merged_ranges": 7,
+    "shards": 1
+   },
+   {
+    "size": 2,
+    "gets": 2,
+    "bytes": 39988,
+    "seconds": 0.045281294733285904,
+    "merged_ranges": 7,
+    "shards": 1
+   },
+   {
+    "size": 8,
+    "gets": 2,
+    "bytes": 324230,
+    "seconds": 0.1434158831834793,
+    "merged_ranges": 132,
+    "shards": 1
+   },
+   {
+    "size": 8,
+    "gets": 4,
+    "bytes": 199835,
+    "seconds": 0.1311307712458074,
+    "merged_ranges": 42,
+    "shards": 2
+   },
+   {
+    "size": 8,
+    "gets": 4,
+    "bytes": 210450,
+    "seconds": 0.1401846120133996,
+    "merged_ranges": 62,
+    "shards": 2
+   },
+   {
+    "size": 8,
+    "gets": 4,
+    "bytes": 394992,
+    "seconds": 0.13941028201952577,
+    "merged_ranges": 150,
+    "shards": 2
+   },
+   {
+    "size": 8,
+    "gets": 16,
+    "bytes": 56889,
+    "seconds": 0.07171437423676252,
+    "merged_ranges": 9,
+    "shards": 8
+   },
+   {
+    "size": 8,
+    "gets": 4,
+    "bytes": 1248703,
+    "seconds": 0.14233914064243436,
+    "merged_ranges": 194,
+    "shards": 2
+   },
+   {
+    "size": 8,
+    "gets": 4,
+    "bytes": 601493,
+    "seconds": 0.12372669111937284,
+    "merged_ranges": 88,
+    "shards": 2
+   },
+   {
+    "size": 8,
+    "gets": 2,
+    "bytes": 832684,
+    "seconds": 0.15419030794873834,
+    "merged_ranges": 176,
+    "shards": 1
+   },
+   {
+    "size": 8,
+    "gets": 16,
+    "bytes": 599454,
+    "seconds": 0.11624801997095346,
+    "merged_ranges": 90,
+    "shards": 8
+   },
+   {
+    "size": 8,
+    "gets": 4,
+    "bytes": 629508,
+    "seconds": 0.13766363775357604,
+    "merged_ranges": 70,
+    "shards": 2
+   },
+   {
+    "size": 32,
+    "gets": 54,
+    "bytes": 4438205,
+    "seconds": 4.6181525071151555,
+    "merged_ranges": 1673,
+    "shards": 27
+   },
+   {
+    "size": 32,
+    "gets": 36,
+    "bytes": 3103189,
+    "seconds": 4.206993394996971,
+    "merged_ranges": 628,
+    "shards": 18
+   },
+   {
+    "size": 32,
+    "gets": 54,
+    "bytes": 4791306,
+    "seconds": 4.799903533887118,
+    "merged_ranges": 688,
+    "shards": 27
+   },
+   {
+    "size": 32,
+    "gets": 54,
+    "bytes": 4417574,
+    "seconds": 4.346311263274401,
+    "merged_ranges": 677,
+    "shards": 27
+   },
+   {
+    "size": 32,
+    "gets": 54,
+    "bytes": 951519,
+    "seconds": 3.222142131999135,
+    "merged_ranges": 529,
+    "shards": 27
+   },
+   {
+    "size": 32,
+    "gets": 54,
+    "bytes": 5246418,
+    "seconds": 4.783228409010917,
+    "merged_ranges": 722,
+    "shards": 27
+   },
+   {
+    "size": 32,
+    "gets": 54,
+    "bytes": 4880106,
+    "seconds": 5.340089718811214,
+    "merged_ranges": 1232,
+    "shards": 27
+   },
+   {
+    "size": 32,
+    "gets": 54,
+    "bytes": 2394919,
+    "seconds": 4.2262808391824365,
+    "merged_ranges": 1573,
+    "shards": 27
+   },
+   {
+    "size": 32,
+    "gets": 54,
+    "bytes": 6720701,
+    "seconds": 4.927018646150827,
+    "merged_ranges": 1424,
+    "shards": 27
+   },
+   {
+    "size": 32,
+    "gets": 54,
+    "bytes": 4499460,
+    "seconds": 4.341528312303126,
     "merged_ranges": 1128,
     "shards": 27
    }

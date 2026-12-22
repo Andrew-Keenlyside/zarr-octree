@@ -5,13 +5,15 @@ chunks along every axis; a chunk's **code** is its local coordinates' bits
 interleaved, so every aligned octree block of the shard is one contiguous
 range of codes.  A **run** is a contiguous range of codes stored as one byte
 range.  :func:`build_octree` makes the runs the leaves of an octree aimed at a
-target weight; :func:`build_runs` cuts Z-order runs between a minimum and a
+target weight, none above :data:`MAX_OVER_TARGET` times it; :func:`build_runs` cuts Z-order runs between a minimum and a
 maximum weight, on the coarsest octree boundaries.
 """
 
 from __future__ import annotations
 
 import numpy as np
+
+MAX_OVER_TARGET = 4  # an octree block heavier than this many targets is always split
 
 # -- Morton codes ---------------------------------------------------------------
 
@@ -125,13 +127,21 @@ def build_octree(
     """Cut one root's occupied cells into the leaves of an octree aimed at ``target``.
 
     Starting from the root block (``bits`` levels), a block heavier than
-    ``target`` is split into its ``2 ** ndim`` children when the occupied
-    children are, on average, closer to ``target`` in log weight than the block
-    itself; otherwise it is a leaf.  No weight is a hard bound: a leaf can be
-    lighter or heavier than ``target``, so leaf weights taper off on both sides
-    of it rather than piling up under a limit.  Every leaf is an aligned octree
-    block, so it is one contiguous range of codes: the leaves, in code order,
-    are runs as :func:`build_runs` returns them.
+    ``target`` that holds more than one cell is
+
+    * replaced by its only occupied child, if it has just one (the same cells
+      in a smaller block);
+    * split into its ``2 ** ndim`` children, if it is heavier than
+      ``MAX_OVER_TARGET * target``, or if the occupied children are on average
+      closer to ``target`` in log weight than the block itself;
+    * otherwise a leaf, as is every block no heavier than ``target``.
+
+    So a leaf weighs at most ``MAX_OVER_TARGET * target`` unless it is a single
+    cell; it can be much lighter than ``target``.  Without the first two rules
+    a dense region in one corner of a block hides from the average, and the
+    whole block stays one leaf.  Every leaf is an aligned octree block, so it
+    is one contiguous range of codes: the leaves, in code order, are runs as
+    :func:`build_runs` returns them.
 
     Args:
         codes: ``(m,)`` sorted, unique codes of the occupied cells.
@@ -163,7 +173,11 @@ def build_octree(
             kw = W[bounds[1:]] - W[bounds[:-1]]
             occupied = np.diff(bounds) > 0
             heavy = kw[occupied & (kw > 0)]
-            if len(heavy) and np.mean(np.abs(np.log(heavy) - log_t)) < abs(np.log(w) - log_t):
+            if (
+                occupied.sum() == 1
+                or w > MAX_OVER_TARGET * target
+                or np.mean(np.abs(np.log(heavy) - log_t)) < abs(np.log(w) - log_t)
+            ):
                 for k in range(1 << ndim):
                     if bounds[k + 1] > bounds[k]:
                         visit(start_code + k * step, level - 1, int(bounds[k]), int(bounds[k + 1]))

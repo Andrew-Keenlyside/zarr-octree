@@ -8,17 +8,22 @@ and its run table; this measures what each is worth.
 Pure zarr (no zarr-vectors).  Data: a clustered point cloud binned into a
 128³ grid of cells, each cell's float32 xyz as one ``bytes`` inner chunk
 (VLenBytes + zstd), sharded 16³ cells per shard (4,096 inner chunks a shard).
-Three stores of the same chunks:
+Four stores of the same chunks:
 
 * ``indexed``: zarr's ``sharding_indexed`` as zarr writes it (chunks in C order);
 * ``indexed-zorder``: the same shards rewritten with the chunks in Z-order (the
   dense index updated) -- still plain ``sharding_indexed``;
-* ``octree``: the ``octree_sharding`` codec, default layout (octree leaves aimed at 100 kB).
+* ``octree``: the ``octree_sharding`` codec, default layout (octree leaves aimed at 100 kB).  Most shards
+  here are lighter than that, so most are one run: this measures the sparse index;
+* ``octree-8k``: the same with leaves aimed at 8 kB, so shards hold several runs: this measures the grouping too.
 
-Measured: store and index size; for box queries through zarr's API, requests,
-bytes and time behind a store with 20 ms latency and 100 MB/s per request;
+Measured: store, index and run sizes; for box queries through zarr's API, requests,
+bytes and time behind a store with 20 ms latency, 100 MB/s per request and at most
+10 requests in flight (a store with unlimited connections hides the cost of many requests);
 and, from the indexes alone, how many byte ranges a reader that merges
 adjacent chunks needs (the reader-side saving available to either format).
+
+Each store is written and queried in a process of its own.
 
     python bench/bench_registry.py [--quick]
 """
@@ -27,8 +32,11 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
 import time
+from concurrent.futures import ProcessPoolExecutor
+from multiprocessing import get_context
 from pathlib import Path
 
 import google_crc32c
@@ -45,6 +53,9 @@ from zarr_octree.tree import morton
 HERE = Path(__file__).parent
 GRID, SHARD = 128, 16
 CPS = (SHARD,) * 3
+TARGETS = {"octree": 100_000, "octree-8k": 8_000}
+NAMES = ("indexed", "indexed-zorder", *TARGETS)
+CONNECTIONS = 10
 NONE = np.iinfo(np.uint64).max
 PROTO = default_buffer_prototype()
 
@@ -108,7 +119,7 @@ def to_zorder(blob: bytes) -> bytes:
 
 def stored_positions(name: str, blob: bytes) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Per stored chunk, in storage order: C-order position, offset, length, run (-1 if none)."""
-    if name == "octree":
+    if name.startswith("octree"):
         ix = index_from_shard(blob, CPS)
         pos = np.ravel_multi_index(ix.coords.T, CPS)
         return pos, ix.offsets.astype(np.int64), ix.lengths.astype(np.int64), ix.run_of()
@@ -141,68 +152,73 @@ def queries(cells, sizes, per_size, seed=1):
     return out
 
 
+def measure(name: str, n: int, sizes: tuple[int, ...], per_size: int) -> dict:
+    """Write one store and run every query on it."""
+    cells = make_cells(n)
+    inner = [VLenBytesCodec(), ZstdCodec()]
+    store = MemoryStore()
+    t0 = time.time()
+    if name in TARGETS:
+        codec = OctreeShardingCodec(chunk_shape=(1, 1, 1), codecs=inner, target=TARGETS[name])
+    else:
+        codec = ShardingCodec(chunk_shape=(1, 1, 1), codecs=inner, index_codecs=[BytesCodec(), Crc32cCodec()])
+    write(store, codec, cells)
+    if name == "indexed-zorder":
+        for k, v in shards(store).items():
+            asyncio.run(store.set(k, PROTO.buffer.from_bytes(to_zorder(v))))
+    blobs = shards(store)
+    stored = {k: stored_positions(name, b) for k, b in blobs.items()}
+    out = {"write_seconds": time.time() - t0, "shards": len(blobs), "bytes": sum(len(b) for b in blobs.values())}
+    out["index_bytes"] = out["bytes"] - sum(int(p[2].sum()) for p in stored.values())
+    if name in TARGETS:
+        w = np.concatenate([index_from_shard(b, CPS).run_weight for b in blobs.values()])
+        out["runs"] = {"count": len(w), "median_bytes": float(np.median(w)), "max_bytes": float(w.max())}
+    counter = CountingStore(store, latency=0.02, bandwidth=100e6, max_inflight=CONNECTIONS)
+    arr = zarr.open_array(counter, path="a", mode="r")
+    rows, digest = [], hashlib.sha256()
+    for size, sel in queries(cells, sizes, per_size):
+        counter.counts.reset()
+        t = time.perf_counter()
+        got = arr[sel]
+        dt = time.perf_counter() - t
+        for v in got.ravel():
+            digest.update(len(v).to_bytes(8, "little") + bytes(v))
+        # Reader-side: ranges a reader merging adjacent chunks would fetch (plus one index read a shard).
+        touched: dict[str, set[int]] = {}
+        for c in np.array(np.meshgrid(*[np.arange(s.start, s.stop) for s in sel], indexing="ij")).reshape(3, -1).T:
+            key = "a/c/" + "/".join(str(int(x) // SHARD) for x in c)
+            touched.setdefault(key, set()).add(int(np.ravel_multi_index(tuple(int(x) % SHARD for x in c), CPS)))
+        rows.append({"size": size, "gets": counter.counts.gets, "bytes": counter.counts.bytes, "seconds": dt,
+                     "merged_ranges": sum(merged_ranges(stored[k], w)[0] for k, w in touched.items() if k in stored),
+                     "shards": sum(k in stored for k in touched)})
+    return {"store": out, "queries": rows, "digest": digest.hexdigest()}
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--quick", action="store_true")
     args = ap.parse_args()
     n = 300_000 if args.quick else 2_000_000
-    sizes, per_size = ((2, 8, 32), 3) if args.quick else ((2, 8, 32), 10)
+    sizes, per_size = (2, 8, 32), 3 if args.quick else 10
 
     t0 = time.time()
     cells = make_cells(n)
-    print(f"{n:,} points -> {len(cells):,} occupied cells of {GRID**3:,} ({time.time() - t0:.0f} s)", flush=True)
-
-    inner = [VLenBytesCodec(), ZstdCodec()]
-    stores = {"indexed": MemoryStore(), "octree": MemoryStore()}
-    write(stores["indexed"], ShardingCodec(chunk_shape=(1, 1, 1), codecs=inner, index_codecs=[BytesCodec(), Crc32cCodec()]), cells)
-    write(stores["octree"], OctreeShardingCodec(chunk_shape=(1, 1, 1), codecs=inner), cells)
-    zstore = MemoryStore()
-    asyncio.run(zstore.set("a/zarr.json", asyncio.run(stores["indexed"].get("a/zarr.json", PROTO))))
-    for k, v in shards(stores["indexed"]).items():
-        asyncio.run(zstore.set(k, PROTO.buffer.from_bytes(to_zorder(v))))
-    stores = {"indexed": stores["indexed"], "indexed-zorder": zstore, "octree": stores["octree"]}
-    print(f"written ({time.time() - t0:.0f} s)", flush=True)
-
-    blobs = {name: shards(s) for name, s in stores.items()}
     data_bytes = sum(len(v) for v in cells.values())
-    result = {"zarr": zarr.__version__, "points": n, "cells": len(cells), "grid": GRID, "shard_cells": SHARD, "stores": {}, "queries": {}}
-    for name, b in blobs.items():
-        total = sum(len(x) for x in b.values())
-        idx = sum(len(x) - int(stored_positions(name, x)[2].sum()) for x in b.values())
-        result["stores"][name] = {"shards": len(b), "bytes": total, "index_bytes": idx}
-        print(f"{name:15s} {len(b)} shards, {total / 1e6:8.2f} MB, index {idx / 1e6:6.2f} MB "
-              f"({idx / len(b) / 1024:5.1f} KiB a shard)", flush=True)
-    print(f"(raw float32 xyz: {data_bytes / 1e6:.1f} MB)")
+    print(f"{n:,} points -> {len(cells):,} occupied cells of {GRID**3:,}; raw float32 xyz {data_bytes / 1e6:.1f} MB", flush=True)
+    with ProcessPoolExecutor(len(NAMES), mp_context=get_context("spawn")) as pool:
+        jobs = {name: pool.submit(measure, name, n, sizes, per_size) for name in NAMES}
+        measured = {name: job.result() for name, job in jobs.items()}
+    assert len({m["digest"] for m in measured.values()}) == 1, "the stores returned different data"
 
-    stored = {name: {k: stored_positions(name, x) for k, x in b.items()} for name, b in blobs.items()}
-    reference = None
-    qs = queries(cells, sizes, per_size)
-    for name, store in stores.items():
-        counter = CountingStore(store, latency=0.02, bandwidth=100e6)
-        arr = zarr.open_array(counter, path="a", mode="r")
-        rows = []
-        for size, sel in qs:
-            counter.counts.reset()
-            t = time.perf_counter()
-            got = arr[sel]
-            dt = time.perf_counter() - t
-            # Reader-side: ranges a reader merging adjacent chunks would fetch (plus one index read a shard).
-            touched: dict[str, set[int]] = {}
-            for c in np.array(np.meshgrid(*[np.arange(s.start, s.stop) for s in sel], indexing="ij")).reshape(3, -1).T:
-                key = "a/c/" + "/".join(str(int(x) // SHARD) for x in c)
-                touched.setdefault(key, set()).add(int(np.ravel_multi_index(tuple(int(x) % SHARD for x in c), CPS)))
-            ranges = sum(merged_ranges(stored[name][k], w)[0] for k, w in touched.items() if k in stored[name])
-            rows.append({"size": size, "gets": counter.counts.gets, "bytes": counter.counts.bytes, "seconds": dt,
-                         "merged_ranges": ranges, "shards": sum(k in stored[name] for k in touched)})
-            if reference is None:
-                reference = []
-            if name == "indexed":
-                reference.append(got)
-            else:
-                assert all(a == b for a, b in zip(got.ravel(), reference[len(rows) - 1].ravel())), (name, sel)
-        result["queries"][name] = rows
-
-    print(f"\nBox queries through zarr's API (20 ms latency, 100 MB/s a request); median per query, "
+    result = {"zarr": zarr.__version__, "points": n, "cells": len(cells), "grid": GRID, "shard_cells": SHARD,
+              "connections": CONNECTIONS, "stores": {k: m["store"] for k, m in measured.items()},
+              "queries": {k: m["queries"] for k, m in measured.items()}}
+    for name, s in result["stores"].items():
+        runs = s.get("runs")
+        print(f"{name:15s} {s['shards']} shards, {s['bytes'] / 1e6:6.2f} MB, index {s['index_bytes'] / 1e6:6.2f} MB "
+              f"({s['index_bytes'] / s['shards'] / 1024:4.1f} KiB a shard)"
+              + (f", {runs['count']} runs, median {runs['median_bytes'] / 1e3:.1f} kB, largest {runs['max_bytes'] / 1e3:.1f} kB" if runs else ""))
+    print(f"\nBox queries through zarr's API (20 ms latency, 100 MB/s a request, {CONNECTIONS} connections); median per query, "
           f"{per_size} boxes a size")
     print(f"{'store':15s} {'box':>4s} {'requests':>9s} {'MB read':>8s} {'ms':>6s} {'merged ranges':>14s}")
     for name, rows in result["queries"].items():
@@ -213,7 +229,7 @@ def main() -> None:
                   f"{med['merged_ranges']:14.0f}")
     out = HERE / "results" / ("bench_registry_quick.json" if args.quick else "bench_registry.json")
     out.write_text(json.dumps(result, indent=1))
-    print(f"\n{out} ({time.time() - t0:.0f} s)")
+    print(f"\n{out.relative_to(HERE.parent)} ({time.time() - t0:.0f} s)")
 
 
 if __name__ == "__main__":

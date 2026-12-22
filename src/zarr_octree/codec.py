@@ -2,22 +2,23 @@
 
 A drop-in alternative to Zarr v3's ``sharding_indexed``: the array, its shards,
 inner chunks and keys are unchanged; only the bytes inside a shard differ
-(format in ``SPEC.md``).  Inner chunks are stored in Z-order and grouped into
+(format in ``registry/codecs/octree_sharding/README.md``).  Inner chunks are stored in Z-order and grouped into
 **runs** -- the leaves of an octree aimed at ``target`` (``layout="octree"``,
 the default; :func:`zarr_octree.tree.build_octree`) or Z-order runs between
 ``min_weight`` and ``max_weight`` (``layout="runs"``;
 :func:`zarr_octree.tree.build_runs`).  The index is sparse (one row per stored
-chunk) and a partial read fetches one byte range per run it touches.
+chunk).  A partial read takes one byte range per run it touches and merges
+nearby ranges into one request, by zarr's own coalescing settings.
 
 The codec subclasses zarr's ``ShardingCodec`` so zarr sees an ordinary sharded
-array; it overrides the async entry points and opts out of zarr's synchronous
-sharding path, which assumes the dense index.  Weights are encoded bytes
+array; it overrides the async entry points and refuses zarr's synchronous
+sharding path, which reads and writes the dense index.  Weights are encoded bytes
 (``unit="bytes"``) or any unit with a weigher (:func:`register_weigher`).
 """
 
 from __future__ import annotations
 
-import asyncio
+import json
 import struct
 import zlib
 from collections.abc import Callable, Iterable
@@ -36,19 +37,23 @@ from zarr.codecs.sharding import (
 )
 from zarr.core.buffer import Buffer, default_buffer_prototype, numpy_buffer_prototype
 from zarr.core.chunk_grids import ChunkGrid
+from zarr.core.common import concurrent_map
+from zarr.core.config import config as zarr_config
 from zarr.core.indexing import BasicIndexer, get_indexer
 from zarr.registry import register_codec
 
 from zarr_octree.tree import build_octree, build_runs, morton
 
 CODEC_NAME = "octree_sharding"
-LEGACY_NAMES = ("zarr_octree_sharding",)  # zarr-octree <= 0.3; read, never written
+LEGACY_NAMES = ("zarr_octree_sharding",)  # zarr-octree <= 0.3; existing arrays keep it, new ones never get it
 INDEX_MAGIC, FOOTER_MAGIC = b"ZOSI", b"ZOSF"
 INDEX_VERSION = 3  # CRC-32C over the index; version 2 (zarr-octree <= 0.3) used CRC-32 and is still read
 READ_VERSIONS = (2, 3)
 _HEAD = struct.Struct("<4sBBBBII")  # magic, version, ndim, bits, length width, n_chunks, n_runs
 _FOOT = struct.Struct("<QI4s")  # index_nbytes, crc32, magic
 INDEX_READ_MIN = 4 << 10
+# zarr 3.4's defaults for merging a shard's byte ranges, used where zarr has no setting for them (3.2, 3.3).
+MAX_GAP_BYTES, MAX_COALESCED_BYTES = 1 << 20, 16 << 20
 
 LAYOUTS = ("octree", "runs")
 DEFAULT_TARGET = 100_000
@@ -129,7 +134,7 @@ def _crc(version: int, body: bytes) -> int:
 
 
 def encode_index(index: ShardIndex, version: int = INDEX_VERSION) -> bytes:
-    """The index and footer for ``index`` (``version=2`` only to make legacy shards for tests)."""
+    """The index and footer for ``index`` (``version=2`` only for shards of a legacy array)."""
     if version not in READ_VERSIONS:
         raise ValueError(f"unknown index version {version}")
     n, r = len(index.codes), len(index.run_weight)
@@ -199,6 +204,9 @@ def decode_index(body: bytes, chunks_per_shard: tuple[int, ...]) -> ShardIndex:
         raise _bad("run table does not partition the chunks")
     offsets = np.zeros(n, np.uint64)
     np.cumsum(lengths[:-1], out=offsets[1:])
+    ends = offsets + lengths
+    if (ends < offsets).any() or (offsets[1:] < offsets[:-1]).any():
+        raise _bad("chunk lengths overflow 64 bits")
     index = ShardIndex(tuple(chunks_per_shard), codes, offsets, lengths, run_start, run_weight)
     if n and (index.coords >= np.asarray(chunks_per_shard)).any():
         raise _bad("a code lies outside the shard")
@@ -231,6 +239,31 @@ def index_from_shard(buf: bytes, chunks_per_shard: tuple[int, ...], *, whole: bo
     return index
 
 
+def merge_ranges(ranges: list[tuple[int, int]], max_gap: int, max_bytes: int) -> list[tuple[int, int, list[int]]]:
+    """Merge sorted, disjoint byte ranges into requests: ``[(start, stop, indices of the ranges inside)]``.
+
+    A range joins the request before it when the gap between them is at most
+    ``max_gap`` and the request stays within ``max_bytes`` (a longer single
+    range is a request of its own), as zarr merges ``sharding_indexed`` reads.
+    """
+    out: list[tuple[int, int, list[int]]] = []
+    for i, (lo, hi) in enumerate(ranges):
+        if out and lo - out[-1][1] <= max_gap and hi - out[-1][0] <= max_bytes:
+            out[-1] = (out[-1][0], hi, [*out[-1][2], i])
+        else:
+            out.append((lo, hi, [i]))
+    return out
+
+
+async def _get_ranges(byte_getter: Any, ranges: list[tuple[int, int]]) -> list[Buffer | None]:
+    """Fetch byte ranges concurrently, at most zarr's ``async.concurrency`` at once."""
+
+    async def get(lo: int, hi: int) -> Buffer | None:
+        return await byte_getter.get(prototype=default_buffer_prototype(), byte_range=RangeByteRequest(lo, hi))
+
+    return await concurrent_map(ranges, get, zarr_config.get("async.concurrency"))
+
+
 @dataclass(frozen=True)
 class OctreeShardingCodec(ShardingCodec):
     """``sharding_indexed`` with a sparse index and octree runs.
@@ -241,9 +274,16 @@ class OctreeShardingCodec(ShardingCodec):
         layout: ``"octree"`` (leaves of an octree aimed at ``target``) or
             ``"runs"`` (Z-order runs between ``min_weight`` and ``max_weight``).
             Left out, it is ``"runs"`` when either bound is given, else ``"octree"``.
-        target: The weight the octree layout aims each run at (no hard bound).
+        target: The weight the octree layout aims each run at.  A run of
+            several chunks weighs at most four times this; it can weigh far less.
         min_weight, max_weight: Bounds on each run's weight, for the runs layout.
         unit: ``"bytes"`` (encoded inner-chunk bytes) or a registered weigher's name.
+        other_layout: Set when metadata name a layout this version does not
+            know: that ``layout`` object, as JSON.  It is written back
+            unchanged, and writes use the default octree layout.
+        legacy: Set when metadata carry the pre-0.4 codec name.  The array
+            keeps that name, its configuration form and index version 2, so
+            its metadata and all its shards stay in one format.
     """
 
     layout: str = "octree"
@@ -251,6 +291,8 @@ class OctreeShardingCodec(ShardingCodec):
     min_weight: float = 0
     max_weight: float = 1 << 20
     unit: str = "bytes"
+    other_layout: str | None = None
+    legacy: bool = False
 
     def __init__(
         self,
@@ -262,6 +304,8 @@ class OctreeShardingCodec(ShardingCodec):
         min_weight: float | None = None,
         max_weight: float | None = None,
         unit: str = "bytes",
+        other_layout: str | None = None,
+        legacy: bool = False,
         **inherited: Any,
     ) -> None:
         # zarr rebuilds the codec with dataclasses.replace, which passes every
@@ -275,6 +319,8 @@ class OctreeShardingCodec(ShardingCodec):
         if codecs:
             kwargs["codecs"] = codecs
         super().__init__(**kwargs)
+        if not self.chunk_shape:
+            raise ValueError("octree_sharding needs an array of at least one dimension")
         if layout is None:
             layout = "runs" if min_weight is not None or max_weight is not None else "octree"
         min_weight = 0 if min_weight is None else min_weight
@@ -290,11 +336,15 @@ class OctreeShardingCodec(ShardingCodec):
         object.__setattr__(self, "min_weight", float(min_weight))
         object.__setattr__(self, "max_weight", float(max_weight))
         object.__setattr__(self, "unit", str(unit))
+        object.__setattr__(self, "other_layout", other_layout)
+        object.__setattr__(self, "legacy", bool(legacy))
 
     # -- metadata ---------------------------------------------------------------
 
     def layout_dict(self) -> dict[str, Any]:
         """The writer's layout as metadata: ``{"name": "octree" | "runs", "configuration": {...}}``."""
+        if self.other_layout is not None:
+            return json.loads(self.other_layout)
         cfg: dict[str, Any] = (
             {"target": self.target} if self.layout == "octree"
             else {"min_weight": self.min_weight, "max_weight": self.max_weight}
@@ -302,6 +352,18 @@ class OctreeShardingCodec(ShardingCodec):
         return {"name": self.layout, "configuration": {**cfg, "unit": self.unit}}
 
     def to_dict(self) -> dict[str, Any]:
+        if self.legacy:
+            layout = self.layout_dict()
+            return {
+                "name": LEGACY_NAMES[0],
+                "configuration": {
+                    "version": 2,
+                    "chunk_shape": tuple(self.chunk_shape),
+                    "codecs": tuple(c.to_dict() for c in self.codecs),
+                    "layout": layout["name"],
+                    **layout["configuration"],
+                },
+            }
         return {
             "name": CODEC_NAME,
             "configuration": {
@@ -328,8 +390,10 @@ class OctreeShardingCodec(ShardingCodec):
         kwargs: dict[str, Any] = {"chunk_shape": cfg["chunk_shape"], "codecs": cfg.get("codecs", ())}
         layout = cfg.get("layout")
         if layout is not None:  # writer settings; reading never depends on them
-            if not isinstance(layout, dict) or layout.get("name") not in LAYOUTS:
-                raise ValueError(f"octree layout must be {{'name': one of {LAYOUTS}, 'configuration': ...}}, got {layout!r}")
+            if not isinstance(layout, dict) or not isinstance(layout.get("name"), str):
+                raise ValueError(f"octree layout must be {{'name': ..., 'configuration': ...}}, got {layout!r}")
+            if layout["name"] not in LAYOUTS:  # a reader must not refuse a layout it does not know
+                return cls(**kwargs, other_layout=json.dumps(layout))
             lcfg = dict(layout.get("configuration", {}))
             allowed = {"target", "unit"} if layout["name"] == "octree" else {"min_weight", "max_weight", "unit"}
             if set(lcfg) - allowed:
@@ -342,7 +406,8 @@ class OctreeShardingCodec(ShardingCodec):
 
     def __setstate__(self, state: dict[str, Any]) -> None:
         other = type(self).from_dict(state)
-        for k in ("chunk_shape", "codecs", "index_codecs", "index_location", "layout", "target", "min_weight", "max_weight", "unit"):
+        for k in ("chunk_shape", "codecs", "index_codecs", "index_location", "layout", "target", "min_weight", "max_weight", "unit",
+                  "other_layout", "legacy"):
             object.__setattr__(self, k, getattr(other, k))
         for k in ("_get_index_chunk_spec", "_get_chunks_per_shard", "_shard_index_size"):
             if k in other.__dict__:
@@ -352,6 +417,12 @@ class OctreeShardingCodec(ShardingCodec):
     def _sync_capable(self) -> bool:
         # zarr >= 3.4's synchronous sharding path reads a dense index; use the async methods below.
         return False
+
+    def _no_sync(self, *_args: Any, **_kwargs: Any) -> Any:
+        raise NotImplementedError("octree_sharding has no synchronous path: zarr's would read and write sharding_indexed shards")
+
+    # Should a zarr release stop asking _sync_capable, fail instead of using the inherited dense-index methods.
+    _decode_sync = _encode_sync = _decode_partial_sync = _encode_partial_sync = _no_sync
 
     def _inner_pipeline(self, shard_spec: Any) -> Any:
         get = getattr(self, "_get_inner_pipeline", None)
@@ -448,15 +519,30 @@ class OctreeShardingCodec(ShardingCodec):
         index = await self._load_index(byte_getter, cps)
         if index is None:
             return None
-        shard_dict = await self._fetch_chunks(byte_getter, index, wanted)
+        shard_dict = await self._fetch_chunks(
+            byte_getter, index, wanted,
+            max_gap=getattr(shard_spec.config, "sharding_coalesce_max_gap_bytes", MAX_GAP_BYTES),
+            max_bytes=getattr(shard_spec.config, "sharding_coalesce_max_bytes", MAX_COALESCED_BYTES),
+        )
+        if shard_dict is None:
+            return None
         await self._read_into(shard_spec, shard_dict, projections, out)
         return out.reshape(indexer.sel_shape) if hasattr(indexer, "sel_shape") else out
 
-    async def _fetch_chunks(self, byte_getter: Any, index: ShardIndex, wanted: set[tuple[int, ...]]) -> dict:
-        """The stored chunks among ``wanted``: one byte range per run touched, fetched concurrently.
+    async def _fetch_chunks(
+        self,
+        byte_getter: Any,
+        index: ShardIndex,
+        wanted: set[tuple[int, ...]],
+        max_gap: int = MAX_GAP_BYTES,
+        max_bytes: int = MAX_COALESCED_BYTES,
+    ) -> dict | None:
+        """The stored chunks among ``wanted``: one byte range per run touched, nearby ranges merged into one request.
 
         Within a run the range spans only from the first to the last wanted
-        chunk, so it reads at most one run per request.
+        chunk.  Ranges merge by :func:`merge_ranges`.  ``None`` if the shard is
+        gone (deleted since its index was read), so that it reads as missing
+        as a whole rather than in part.
         """
         if not wanted or not len(index.codes):
             return {}
@@ -468,21 +554,17 @@ class OctreeShardingCodec(ShardingCodec):
         if not len(hit):
             return {}
         runs = index.run_of()[hit]
-        spans = []
-        for r in np.unique(runs):
-            members = hit[runs == r]
-            a, b = members[0], members[-1]
-            spans.append((members, int(index.offsets[a]), int(index.offsets[b] + index.lengths[b])))
-        bufs = await asyncio.gather(
-            *(byte_getter.get(prototype=default_buffer_prototype(), byte_range=RangeByteRequest(lo, hi)) for _, lo, hi in spans)
-        )
+        members = np.split(hit, np.flatnonzero(np.diff(runs)) + 1)  # hit is sorted, so each run's chunks are consecutive
+        spans = [(int(index.offsets[m[0]]), int(index.offsets[m[-1]] + index.lengths[m[-1]])) for m in members]
+        requests = merge_ranges(spans, max_gap, max_bytes)
+        bufs = await _get_ranges(byte_getter, [(lo, hi) for lo, hi, _ in requests])
         out = {}
-        for (members, lo, hi), buf in zip(spans, bufs):
+        for (lo, hi, inside), buf in zip(requests, bufs):
             if buf is None:
-                continue
+                return None
             if len(buf) != hi - lo:
-                raise _bad(f"a run's byte range {lo}-{hi} lies past the end of the shard")
-            for i in members:
+                raise _bad(f"byte range {lo}-{hi} lies past the end of the shard")
+            for i in np.concatenate([members[k] for k in inside]):
                 s = int(index.offsets[i]) - lo
                 out[coords_of[int(index.codes[i])]] = buf[s : s + int(index.lengths[i])]
         return out
@@ -496,9 +578,7 @@ class OctreeShardingCodec(ShardingCodec):
         if index is None:
             return []
         spans = index.runs()
-        bufs = await asyncio.gather(
-            *(byte_getter.get(prototype=default_buffer_prototype(), byte_range=RangeByteRequest(a, b)) for a, b, _ in spans)
-        )
+        bufs = await _get_ranges(byte_getter, [(a, b) for a, b, _ in spans])
         out = []
         for r, ((lo, hi, _), buf) in enumerate(zip(spans, bufs)):
             if buf is None or len(buf) != hi - lo:
@@ -570,7 +650,7 @@ class OctreeShardingCodec(ShardingCodec):
         run_weight = np.array([weights[a:b].sum() for _, a, b in runs])
         index = ShardIndex(tuple(chunks_per_shard), codes, offsets, lengths, run_start, run_weight, coords)
         template = default_buffer_prototype().buffer
-        return template.create_zero_length().combine([*values, template.from_bytes(encode_index(index))])
+        return template.create_zero_length().combine([*values, template.from_bytes(encode_index(index, 2 if self.legacy else INDEX_VERSION))])
 
 
 def _legacy_configuration(cfg: dict[str, Any]) -> dict[str, Any]:
@@ -578,7 +658,7 @@ def _legacy_configuration(cfg: dict[str, Any]) -> dict[str, Any]:
     if cfg.pop("version", 2) != 2:
         raise ValueError("unsupported zarr_octree_sharding version")
     cfg.setdefault("layout", "runs")  # written before the octree layout existed
-    return cfg
+    return {**cfg, "legacy": True}
 
 
 register_codec(CODEC_NAME, OctreeShardingCodec)

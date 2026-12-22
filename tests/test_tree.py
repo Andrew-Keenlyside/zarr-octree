@@ -3,7 +3,7 @@ import itertools
 import numpy as np
 import pytest
 
-from zarr_octree.tree import build_octree, build_runs, morton, unmorton
+from zarr_octree.tree import MAX_OVER_TARGET, build_octree, build_runs, morton, unmorton
 
 
 def clustered_cells(rng, n=4000, grid=64, ndim=3):
@@ -99,7 +99,7 @@ def test_octree_leaves_are_aligned_blocks_covering_every_cell(target):
         assert (a == 0 or int(codes[a - 1]) < start) and (b == len(codes) or int(codes[b]) >= start + block)  # which it owns
 
 
-def test_octree_spreads_around_the_target_with_no_hard_bound():
+def test_octree_spreads_around_the_target():
     rng = np.random.default_rng(5)
     cells, weights = clustered_cells(rng, n=20_000)
     codes = morton(cells, 6)
@@ -108,7 +108,7 @@ def test_octree_spreads_around_the_target_with_no_hard_bound():
     w = np.array([weights[a:b].sum() for _, a, b in build_octree(codes, weights, 3, 6, 20_000)])
     assert w.sum() == weights.sum()
     assert 20_000 / 4 < np.median(w) < 20_000 * 4  # aimed at the target
-    assert (w > 20_000).any() and (w < 20_000).any()  # on both sides of it: no limit
+    assert (w > 20_000).any() and (w < 20_000).any()  # on both sides of it
 
 
 def test_octree_keeps_a_light_root_and_splits_nothing_below_one_cell():
@@ -116,6 +116,37 @@ def test_octree_keeps_a_light_root_and_splits_nothing_below_one_cell():
     assert build_octree(codes, np.array([1.0, 1.0, 1.0]), 3, 3, 10_000) == [(0, 0, 3)]
     leaves = build_octree(codes, np.array([5e5, 5e5, 5e5]), 3, 3, 10)
     assert [(a, b) for _, a, b in leaves] == [(0, 1), (1, 2), (2, 3)]
+
+
+@pytest.mark.parametrize("background", [0, 0.02, 0.1])
+@pytest.mark.parametrize("cell", [2_000, 20_000])
+def test_a_dense_corner_is_split_however_sparse_the_rest_of_the_block(background, cell):
+    """The average over the children hid a dense octant, which stayed one leaf up to 100 times the target."""
+    rng = np.random.default_rng(0)
+    grid = np.array(list(np.ndindex(16, 16, 16)))
+    dense = (grid < 8).all(1)
+    keep = dense | (rng.random(len(grid)) < background)
+    codes, weights = morton(grid[keep], 4), np.where(dense[keep], float(cell), 60.0)
+    order = np.argsort(codes)
+    codes, weights = codes[order], weights[order]
+    target = 100_000
+    leaves = build_octree(codes, weights, 3, 4, target)
+    assert leaves[0][1] == 0 and leaves[-1][2] == len(codes)
+    for _, a, b in leaves:
+        assert b - a == 1 or weights[a:b].sum() <= MAX_OVER_TARGET * target
+
+
+def test_no_octree_leaf_of_several_cells_exceeds_the_bound():
+    rng = np.random.default_rng(6)
+    for _ in range(300):
+        bits = int(rng.integers(1, 5))
+        m_all = 1 << (3 * bits)
+        codes = np.sort(rng.choice(m_all, int(rng.integers(1, m_all + 1)), replace=False)).astype(np.uint64)
+        w = rng.lognormal(3, 3, len(codes))
+        target = float(rng.uniform(5, 5_000))
+        leaves = build_octree(codes, w, 3, bits, target)
+        assert [a for _, a, _ in leaves] == [0] + [b for _, _, b in leaves[:-1]] and leaves[-1][2] == len(codes)
+        assert all(b - a == 1 or w[a:b].sum() <= MAX_OVER_TARGET * target * (1 + 1e-9) for _, a, b in leaves)
 
 
 def _check_runs(runs, codes, weights, ndim, bits, max_weight):

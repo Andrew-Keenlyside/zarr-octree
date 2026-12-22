@@ -1,6 +1,7 @@
 """The format rules a reader enforces: index checks, metadata, and stores from zarr-octree <= 0.3."""
 
 import json
+import pickle
 
 import numpy as np
 import pytest
@@ -14,6 +15,7 @@ from zarr.storage import MemoryStore
 
 from zarr_octree.codec import (
     _FOOT,
+    _HEAD,
     FOOTER_MAGIC,
     INDEX_VERSION,
     InvalidIndex,
@@ -82,6 +84,18 @@ def test_a_data_region_of_the_wrong_size_is_refused():
     assert index_from_shard(b"\x01" * 9 + index, CPS, whole=False).codes.tolist() == [0, 1]  # a tail can't tell
 
 
+@pytest.mark.parametrize("lengths", [[2**64 - 8, 16], [16, 2**64 - 8], [2**63, 2**63, 8]])
+def test_lengths_that_overflow_are_refused(lengths):
+    """Their sum wraps around to the size of the data, so only the overflow gives them away."""
+    n = len(lengths)
+    body = (
+        _HEAD.pack(b"ZOSI", INDEX_VERSION, 3, 2, 8, n, 1) + np.arange(n, dtype="<u2").tobytes() + np.array(lengths, "<u8").tobytes()
+        + np.array([0, n], "<u4").tobytes() + np.ones(1).tobytes()
+    )
+    with pytest.raises(InvalidIndex, match="overflow"):
+        index_from_shard(b"\x01" * 8 + _with_crc(body), CPS)
+
+
 def test_a_damaged_index_fails_its_checksum():
     shard = bytearray(_shard(_index([0, 1], [4, 4], [0, 2])))
     shard[8 + 20] ^= 1  # a byte of the codes
@@ -128,7 +142,7 @@ def test_layout_is_optional():
         ({"index_location": "start"}, "unknown"),
         ({"version": 3}, "unknown"),
         ({"layout": "octree"}, "layout must be"),
-        ({"layout": {"name": "grid"}}, "layout must be"),
+        ({"layout": {"configuration": {}}}, "layout must be"),
         ({"layout": {"name": "octree", "configuration": {"max_weight": 5}}}, "unknown 'octree' layout"),
     ],
 )
@@ -138,8 +152,50 @@ def test_metadata_the_format_does_not_define_is_refused(configuration, why):
         OctreeShardingCodec.from_dict({"name": "octree_sharding", "configuration": cfg})
 
 
-def test_a_store_written_by_zarr_octree_0_3_still_reads():
-    """Legacy name, flat configuration and version-2 (CRC-32) indexes."""
+def test_an_unknown_layout_is_read_kept_and_written_with_the_default_grouping():
+    """The specification: a reader must not reject an array for its layout."""
+    layout = {"name": "hilbert", "configuration": {"order": 3}}
+    store = MemoryStore()
+    codec = OctreeShardingCodec(chunk_shape=(2, 2), codecs=[BytesCodec()])
+    arr = zarr.create_array(store, name="a", shape=(8, 8), chunks=(8, 8), serializer=codec, compressors=None, dtype="uint8", fill_value=0)
+    data = np.arange(1, 65, dtype=np.uint8).reshape(8, 8)
+    arr[...] = data
+    meta = _metadata(store)
+    meta["codecs"][0]["configuration"]["layout"] = layout
+    _put(store, "a/zarr.json", json.dumps(meta).encode())
+    arr = zarr.open_array(store, path="a", mode="r+")
+    np.testing.assert_array_equal(arr[...], data)
+    arr[0, 0] = 200
+    arr.attrs["note"] = "metadata rewritten"
+    assert _metadata(store)["codecs"][0]["configuration"]["layout"] == layout
+    again = zarr.open_array(store, path="a", mode="r")
+    assert again[0, 0] == 200 and (again[1:] == data[1:]).all()
+    got = pickle.loads(pickle.dumps(again.metadata.codecs[0]))
+    assert got.layout_dict() == layout and got.layout == "octree"
+
+
+def test_a_unit_without_a_weigher_still_reads():
+    c = OctreeShardingCodec.from_dict({"name": "octree_sharding", "configuration": {
+        "chunk_shape": [2, 2], "codecs": [{"name": "bytes"}], "layout": {"name": "octree", "configuration": {"unit": "photons"}}}})
+    assert (c.unit, c.target) == ("photons", 100_000)
+
+
+def _metadata(store, name="a"):
+    return json.loads(sync(store.get(f"{name}/zarr.json", default_buffer_prototype())).to_bytes())
+
+
+def _put(store, key, data):
+    sync(store.set(key, default_buffer_prototype().buffer.from_bytes(data)))
+
+
+def _index_version(store, key):
+    blob = sync(store.get(key, default_buffer_prototype())).to_bytes()
+    nbytes, _, _ = _FOOT.unpack(blob[-_FOOT.size:])
+    return blob[len(blob) - _FOOT.size - nbytes + 4]
+
+
+def test_a_store_written_by_zarr_octree_0_3_reads_and_stays_in_its_format():
+    """Legacy name, flat configuration and version-2 (CRC-32) indexes; edits keep all three."""
     cells = point_cells()
     store = MemoryStore()
     codec = OctreeShardingCodec(chunk_shape=(1, 1, 1), codecs=[VLenBytesCodec(), ZstdCodec()], layout="runs", min_weight=0, max_weight=8_000)
@@ -150,7 +206,8 @@ def test_a_store_written_by_zarr_octree_0_3_still_reads():
     async def rewrite():
         meta = json.loads((await store.get("pts/zarr.json", proto)).to_bytes())
         cfg = meta["codecs"][0]["configuration"]
-        layout = cfg.pop("layout")["configuration"]
+        layout = cfg.pop("layout")
+        layout = {"layout": layout["name"], **layout["configuration"]}
         meta["codecs"][0] = {"name": "zarr_octree_sharding", "configuration": {"version": 2, **cfg, **layout}}
         await store.set("pts/zarr.json", proto.buffer.from_bytes(json.dumps(meta).encode()))
         async for key in store.list_prefix("pts/c/"):
@@ -163,6 +220,24 @@ def test_a_store_written_by_zarr_octree_0_3_still_reads():
     old = zarr.open_array(store, path="pts", mode="r")
     assert old.metadata.codecs[0].layout == "runs"
     np.testing.assert_array_equal(old[...], as_object_array(cells))
+
+    before = _metadata(store, "pts")["codecs"]
+    old = zarr.open_array(store, path="pts", mode="r+")
+    value = np.empty((1, 1, 1), dtype=object)
+    value.flat[0] = b"edited"
+    old[0:1, 0:1, 0:1] = value  # rewrites one shard
+    old.attrs["note"] = "metadata rewritten"
+    assert _metadata(store, "pts")["codecs"] == before and before[0]["name"] == "zarr_octree_sharding"
+
+    async def keys():
+        return [k async for k in store.list_prefix("pts/c/")]
+
+    assert {_index_version(store, k) for k in sync(keys())} == {2}
+    expect = as_object_array({**cells, (0, 0, 0): b"edited"})
+    np.testing.assert_array_equal(zarr.open_array(store, path="pts", mode="r")[...], expect)
+    codec = zarr.open_array(store, path="pts", mode="r").metadata.codecs[0]
+    assert codec.legacy and pickle.loads(pickle.dumps(codec)) == codec
+    assert not OctreeShardingCodec(chunk_shape=(1, 1, 1)).legacy  # new arrays never are
 
 
 def test_written_metadata_matches_the_registry_schema():
@@ -178,7 +253,9 @@ def test_written_metadata_matches_the_registry_schema():
         jsonschema.validate(json.loads(json.dumps(codec.to_dict())), schema)
     example = json.loads((root / "example.zarr" / "zarr.json").read_text())["codecs"][0]
     jsonschema.validate(example, schema)
-    for bad in ({"index_location": "end"}, {"layout": {"name": "octree", "configuration": {"max_weight": 1}}}):
+    unknown = {"name": "octree_sharding", "configuration": {"chunk_shape": [2], "codecs": [], "layout": {"name": "hilbert", "configuration": {"order": 3}}}}
+    jsonschema.validate(unknown, schema)
+    for bad in ({"index_location": "end"}, {"layout": {"configuration": {}}}, {"layout": {"name": "octree", "configuration": {"max_weight": 1}}}):
         meta = {"name": "octree_sharding", "configuration": {"chunk_shape": [2], "codecs": [], **bad}}
         with pytest.raises(jsonschema.ValidationError):
             jsonschema.validate(meta, schema)
@@ -204,7 +281,6 @@ def test_run_weights_are_not_checked():
 def test_zarr_can_rebuild_the_codec_with_dataclasses_replace():
     """zarr's evolve_from_array_spec calls dataclasses.replace, passing every ShardingCodec field."""
     import dataclasses
-    import pickle
 
     c = OctreeShardingCodec(chunk_shape=(2, 2), codecs=[BytesCodec()], layout="runs", min_weight=1, max_weight=9)
     d = dataclasses.replace(c, codecs=(BytesCodec(endian="big"),))
