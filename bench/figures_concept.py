@@ -1,10 +1,10 @@
-"""The README's explanatory figure: constant chunks against an octree, on a synthetic point cloud.
+"""The README's explanatory figure: constant chunks against the codec's octree runs, on a synthetic point cloud.
 
     python bench/figures_concept.py
 
 Three clusters with broad (Student-t) tails, so the density falls smoothly from dense cores to a
-sparse background.  The octree has no hard limit: a node is split when its children are closer to a
-target size (in log points) than the node itself is, so object sizes taper off on both sides of the target.
+sparse background.  The right panel is one shard of 128³ inner chunks cut into runs by the codec's own
+``build_octree``: each cube is one run, a byte range inside the shard's single object.
 """
 
 from __future__ import annotations
@@ -16,12 +16,13 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.ticker import MaxNLocator, PercentFormatter
 from mpl_toolkits.mplot3d.art3d import Line3DCollection
-
 from style import COLOR, HERE, INK2, MUTED
 
-N = 128  # leaf chunks per axis: the octree's finest level
+from zarr_octree.tree import build_octree, morton, unmorton
+
+N = 128  # inner chunks per axis of the shard: the octree's finest level
 CONST = 16  # constant chunks per axis
-TARGET = 8_000  # the object size the octree aims for, in points
+TARGET = 8_000  # the run size the octree aims for, in points
 
 
 def cluster_points(seed: int = 0) -> np.ndarray:
@@ -46,29 +47,20 @@ def counts(p: np.ndarray) -> np.ndarray:
     return c
 
 
-def octree_leaves(c: np.ndarray) -> list[tuple[tuple[int, int, int], int, int]]:
-    """The occupied leaves of an octree aimed at ``TARGET``: ``[(corner, size, points)]``.
-
-    A node above the target is split when its occupied children are, on average, closer to the target in
-    log size than the node is.
-    """
+def octree_runs(c: np.ndarray) -> list[tuple[tuple[int, int, int], int, int]]:
+    """The runs of a shard holding ``c`` points per inner chunk, aimed at ``TARGET``: ``[(corner, size, points)]``."""
+    bits = N.bit_length() - 1
+    cells = np.argwhere(c > 0)
+    codes = morton(cells, bits)
+    order = np.argsort(codes)
+    codes, weights = codes[order], c[tuple(cells[order].T)]
     out = []
-
-    def split(x: int, y: int, z: int, size: int) -> None:
-        w = int(c[x:x + size, y:y + size, z:z + size].sum())
-        if w == 0:
-            return
-        if w > TARGET and size > 1:
-            h = size // 2
-            kids = [(x + dx, y + dy, z + dz) for dx in (0, h) for dy in (0, h) for dz in (0, h)]
-            kw = np.array([c[a:a + h, b:b + h, d:d + h].sum() for a, b, d in kids])
-            if np.mean(np.abs(np.log(kw[kw > 0] / TARGET))) < abs(np.log(w / TARGET)):
-                for k in kids:
-                    split(*k, h)
-                return
-        out.append(((x, y, z), size, w))
-
-    split(0, 0, 0, N)
+    for start, a, b in build_octree(codes, weights, 3, bits, TARGET):
+        size = 1  # the smallest aligned block at the run's start that holds its last chunk
+        while int(codes[b - 1]) >= start + size**3:
+            size *= 2
+        corner = tuple(int(v) for v in unmorton(np.array([start], np.uint64), 3, bits)[0])
+        out.append((corner, size, int(weights[a:b].sum())))
     return out
 
 
@@ -83,7 +75,7 @@ def cube_edges(cubes: list[tuple[tuple[int, int, int], int]]) -> list:
 
 
 def per_decade(weights: np.ndarray, grid: np.ndarray, bw: float = 0.18) -> np.ndarray:
-    """Object sizes as a smooth curve: a Gaussian kernel density over log10(points), as a share of the objects per decade.
+    """Sizes as a smooth curve: a Gaussian kernel density over log10(points), as a share per decade.
 
     The kernels are reflected at 1 point, so no density spills below it.
     """
@@ -103,7 +95,7 @@ def style(ax) -> None:
 def fig_concept(out: Path) -> None:
     p = cluster_points()
     c = counts(p)
-    leaves = octree_leaves(c)
+    leaves = octree_runs(c)
     ijk = np.floor(p * N).astype(int)
     dens = c[tuple(ijk.T)]
     keep = 1 / np.sqrt(dens)  # thin dense chunks more than sparse ones, so both stay visible
@@ -112,16 +104,16 @@ def fig_concept(out: Path) -> None:
     cc = c.reshape(CONST, b, CONST, b, CONST, b).sum((1, 3, 5))
     occupied = [(tuple(int(v) * b for v in xyz), b) for xyz in np.argwhere(cc > 0)]
     panels = [
-        ("leaf", f"Constant chunks ({CONST}³)", cube_edges(occupied), cc[cc > 0], 0.25, 0.25),
-        ("octree", f"Octree on {N}³ leaves (aimed at {TARGET // 1000}k points a node)",
+        ("leaf", "chunk", f"Constant chunks ({CONST}³)", cube_edges(occupied), cc[cc > 0], 0.25, 0.25),
+        ("octree", "run", f"Runs in a {N}³ shard (aimed at {TARGET // 1000}k points)",
          cube_edges([(xyz, s) for xyz, s, _ in leaves]), np.array([w for *_, w in leaves]), 0.5, 0.5),
     ]
     fig = plt.figure(figsize=(11, 7.6))
     gs = fig.add_gridspec(2, 2, height_ratios=[4, 1.1], hspace=0.12, wspace=0.08)
     grid = np.linspace(0, np.log10(cc.max()) + 0.4, 400)
-    curves = {key: per_decade(w, grid) for key, _, _, w, _, _ in panels}
+    curves = {key: per_decade(w, grid) for key, _, _, _, w, _, _ in panels}
     top = max(y.max() for y in curves.values()) * 1.2
-    for col, (key, title, segs, weights, lw, alpha) in enumerate(panels):
+    for col, (key, unit, title, segs, weights, lw, alpha) in enumerate(panels):
         ax = fig.add_subplot(gs[0, col], projection="3d")
         ax.scatter(*show.T, s=0.8, color=INK2, alpha=0.45, linewidths=0, rasterized=True, depthshade=False)
         ax.add_collection3d(Line3DCollection(segs, colors=COLOR[key], linewidths=lw, alpha=alpha))
@@ -137,10 +129,13 @@ def fig_concept(out: Path) -> None:
         h.yaxis.set_major_locator(MaxNLocator(4))
         h.yaxis.set_major_formatter(PercentFormatter(1, decimals=0))
         h.grid(axis="x", visible=False)
-        h.set_xlabel("points per object")
-        h.set_ylabel("share of objects\n(per decade)" if col == 0 else "")
-        h.set_title(f"{len(weights):,} objects, {weights.min():,} to {weights.max():,} points each",
+        h.set_xlabel(f"points per {unit}")
+        h.set_ylabel("share\n(per decade)" if col == 0 else "")
+        h.set_title(f"{len(weights):,} {unit}s, {weights.min():,} to {weights.max():,} points each",
                     fontsize=9, color=INK2, fontweight="normal")
+    for key, unit, _, _, w, _, _ in panels:
+        near = (np.abs(np.log10(w / TARGET)) <= 1).mean()
+        print(f"{key}: {len(w):,} {unit}s, {w.min():,} to {w.max():,} points, CV {w.std() / w.mean():.1f}, {near:.0%} within a decade of {TARGET:,}")
     fig.savefig(out, dpi=160, bbox_inches="tight", pad_inches=0.15)
     plt.close(fig)
 

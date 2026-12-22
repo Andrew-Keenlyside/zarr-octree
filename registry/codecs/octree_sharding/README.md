@@ -37,26 +37,27 @@ store its chunks in Z-order, but its index cannot record the grouping.
 On a clustered point cloud of 2 M points in a 128³ grid of cells, with one
 inner chunk per cell (the points' float32 coordinates, zstd), sharded 16³
 cells per shard, and read through zarr-python 3.4.2 behind a store with 20 ms
-latency and 100 MB/s per request:
+latency, 100 MB/s per request and at most 10 requests in flight:
 
-| | `sharding_indexed` | `sharding_indexed`, chunks in Z-order | `octree_sharding` |
-| - | - | - | - |
-| store size | 64.0 MB | 64.0 MB | 33.1 MB |
-| of which index | 33.6 MB (64 KiB a shard) | 33.6 MB | 2.7 MB (5.1 KiB a shard) |
-| 8³-cell box: requests, data read, time | 4, 0.66 MB, 121 ms | 4, 0.59 MB, 121 ms | 8, 0.36 MB, 113 ms |
-| 32³-cell box: requests, data read, time | 53, 5.7 MB, 5.0 s | 53, 5.5 MB, 6.0 s | 78, 4.4 MB, 4.7 s |
+| | `sharding_indexed` | `sharding_indexed`, chunks in Z-order | `octree_sharding`, target 100 kB | `octree_sharding`, target 8 kB |
+| - | - | - | - | - |
+| store size | 64.0 MB | 64.0 MB | 33.1 MB | 33.2 MB |
+| of which index | 33.6 MB (64 KiB a shard) | 33.6 MB | 2.7 MB (5.1 KiB a shard) | 2.7 MB (5.2 KiB a shard) |
+| runs in the 512 shards | – | – | 694, the largest 345 kB | 4,726, the largest 30 kB |
+| 2³-cell box: requests, data read, time | 2, 0.07 MB, 45 ms | 2, 0.07 MB, 45 ms | 2, 0.04 MB, 46 ms | 2, 0.04 MB, 45 ms |
+| 8³-cell box: requests, data read, time | 4, 0.66 MB, 140 ms | 4, 0.59 MB, 142 ms | 4, 0.50 MB, 143 ms | 4, 0.50 MB, 139 ms |
+| 32³-cell box: requests, data read, time | 53, 5.7 MB, 4.7 s | 53, 5.5 MB, 4.7 s | 54, 4.5 MB, 4.6 s | 54, 4.5 MB, 4.5 s |
 
 (Medians over 10 boxes centred on random points.  The raw coordinates are
 24 MB.)
 
-The sparse index halves this store and cuts the data a query reads by a
-quarter.  Query times are similar: zarr-python 3.4 already batches nearby
-ranges of a `sharding_indexed` shard into few requests, and its reader of
-this codec makes one request per run touched.  Placing `sharding_indexed`'s
-chunks in Z-order changes nothing through zarr.  So the case for the codec is
-its index size, and runs as units for consumers that want them, not query
-speed.  The benchmark is `bench/bench_registry.py` in the implementation's
-repository.
+The sparse index halves this store and cuts the data an 8³ or 32³ box reads by
+about a quarter.  Query times are the same, as both readers merge nearby byte
+ranges into few requests.  The size of the runs makes no difference to these
+queries, nor does placing `sharding_indexed`'s chunks in Z-order.  So the case
+for the codec is its index size, and runs as units for consumers that want
+them, not query speed.  The benchmark is `bench/bench_registry.py` in the
+implementation's repository.
 
 ## Alternatives considered
 
@@ -94,6 +95,17 @@ be straightforward.
 | index encoding | `index_codecs`, fixed-size only | fixed by this specification, CRC-32C checksum |
 | grouping of chunks | none | runs, with a weight each |
 | replacing one inner chunk | may rewrite it in place | rewrites the shard |
+
+**A [rectilinear chunk grid](../../chunk-grids/rectilinear/).**  Chunks of
+unequal size can also even out how much data each one holds.  A rectilinear
+grid sets its chunk edges per axis, so a cut made for a dense region runs
+through the whole array along the other axes, and data clustered in several
+places still leave many empty or light chunks.  Its edges are also part of the
+array metadata: they are chosen before the data are written, and change where
+every chunk begins.  Runs follow the data in each shard separately and leave
+the chunk grid alone.  The two can be combined: this codec places no
+requirement on the chunk grid, except that every shard shape is divisible by
+`chunk_shape`.
 
 **Sparse volumetric formats inside a chunk** (for example a
 [NanoVDB codec](https://github.com/zarr-developers/zarr-extensions/pull/73))

@@ -25,8 +25,9 @@ shard differ (format in
 * inner chunks in Z-order, grouped into **runs**: octree leaves aimed at a
   target (`layout="octree"`, the default) or Z-order runs between a minimum
   and a maximum weight (`layout="runs"`);
-* partial reads fetch **one byte range per run touched**, concurrently;
-  `read_runs` hands whole runs to a consumer that wants bounded units.
+* partial reads take **one byte range per run touched** and merge nearby ranges
+  into one request; `read_runs` hands whole runs to a consumer that wants
+  bounded units.
 
 It subclasses zarr's `ShardingCodec`, so `Array.shards`/`chunks` and code on
 zarr's sharding API work unchanged.
@@ -42,35 +43,44 @@ shard index once and coalesces ranges, on either codec).
 `bench/bench_registry.py` (results: `results/bench_registry.json` and
 `.log`), the comparison for the registry proposal.  2 M clustered points
 binned into a 128³ grid of cells, one `bytes` inner chunk a cell (float32
-xyz, zstd), shards of 16³ cells.  The same chunks in three stores:
+xyz, zstd), shards of 16³ cells.  The same chunks in four stores:
 `sharding_indexed` as zarr writes it, the same shards with their chunks
-rewritten into Z-order (still `sharding_indexed`), and `octree_sharding` (default
-layout, leaves aimed at 100 kB).  Box queries through `zarr.open_array`
-behind `CountingStore` (20 ms, 100 MB/s a request), zarr-python 3.4.2;
-medians over 10 boxes centred on random points:
+rewritten into Z-order (still `sharding_indexed`), and `octree_sharding` (the
+octree layout, leaves aimed at the default 100 kB and at 8 kB).  Box queries
+through `zarr.open_array` behind `CountingStore` (20 ms, 100 MB/s a request, at
+most 10 requests in flight), zarr-python 3.4.2; medians over 10 boxes centred
+on random points:
 
-| store | size | index | 8³ box: requests / MB / ms | 32³ box: requests / MB / ms |
-| - | - | - | - | - |
-| `sharding_indexed` | 64.0 MB | 33.6 MB | 4 / 0.66 / 121 | 53 / 5.73 / 4,952 |
-| `sharding_indexed`, Z-order | 64.0 MB | 33.6 MB | 4 / 0.59 / 121 | 53 / 5.54 / 5,990 |
-| `octree` | 33.1 MB | 2.7 MB | 8 / 0.36 / 113 | 78 / 4.35 / 4,749 |
+| store | size | index | runs | 2³ box: requests / MB / ms | 8³ box | 32³ box |
+| - | - | - | - | - | - | - |
+| `sharding_indexed` | 64.0 MB | 33.6 MB | – | 2 / 0.07 / 45 | 4 / 0.66 / 140 | 53 / 5.73 / 4,703 |
+| `sharding_indexed`, Z-order | 64.0 MB | 33.6 MB | – | 2 / 0.07 / 45 | 4 / 0.59 / 142 | 53 / 5.54 / 4,708 |
+| `octree`, 100 kB | 33.1 MB | 2.7 MB | 694 | 2 / 0.04 / 46 | 4 / 0.50 / 143 | 54 / 4.47 / 4,597 |
+| `octree-8k`, 8 kB | 33.2 MB | 2.7 MB | 4,726 | 2 / 0.04 / 45 | 4 / 0.50 / 139 | 54 / 4.47 / 4,482 |
 
 * **The sparse index halves the store** (the dense index is 52 % of the
-  `sharding_indexed` store) and **a query reads a quarter less**.
-* **Query times are similar.**  zarr-python 3.4 batches nearby ranges of a
-  `sharding_indexed` shard into few requests; the codec's reader makes one
-  request per run touched, so on large boxes it makes more requests.
-  Merging adjacent runs into one request is a possible reader improvement.
+  `sharding_indexed` store), and 8³ and 32³ boxes read about a quarter less.
+* **Query times are the same.**  Both readers merge ranges less than 1 MiB
+  apart (zarr's setting) into one request.  The codec used to make one
+  request per run touched: 78 for a 32³ box here, and far more over small runs.
+* **The run size makes no difference to these queries.**  At 100 kB most of
+  the 512 shards are one run, so that store measures the index alone; at 8 kB
+  a shard holds nine runs on average, and the merged requests are the same.
+  Runs matter to a consumer that takes them as units (`read_runs`).
 * **Z-order placement alone changes nothing through zarr.**  A reader merging
-  adjacent wanted chunks would need about as many ranges either way (925
+  only adjacent wanted chunks would need about as many ranges either way (925
   against 915 for a 32³ box); the gain is the index.
 
-On **zarr-python 3.2.1** (the quick run: 300 k points, 3 boxes a size), zarr
+On **zarr-python 3.2.1** (measured before the codec merged ranges; 300 k points, 3 boxes a size), zarr
 fetched every inner chunk of a `sharding_indexed` shard with its own request:
 8,743 requests and 50 s for a 32³ box, against the codec's 53 requests and
 2.9 s.  That gap closed in zarr 3.4.
 
 ## Reading through zarr-vectors
+
+*Measured with zarr-octree 0.2, before the codec merged ranges and before the
+octree layout bounded its leaves; not repeated since.  "Octree" in the tables
+is the `runs` layout, and "read as today" is that version's reader.*
 
 `bench/bench_zv.py` (figures: `bench/figures_zv.py`) writes the 3.99 M
 densMAP points through zarr-vectors (64³ cells, zstd; objects of ~1,000
@@ -114,8 +124,8 @@ Geometric mean over the 10 query types (ms; requests and MB at 20 ms), 16³-cell
   for every cell).
 * So for zarr-vectors the speed is in the reader change, which works on
   today's format; the octree codec is worth having for size (sparse shards
-  most), and for consumers that want **bounded** units — `read_runs`, the
-  BRIDGE graph argument — rather than for faster box or object queries.
+  most), and for consumers that want **bounded** units (`read_runs`), rather
+  than for faster box or object queries.
 
 `bench/results/figures/zv_readers.png` (from `bench_zv_readers.json`) compares
 the octree and runs layouts read through zarr's API and through zarr-vectors'
