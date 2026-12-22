@@ -15,6 +15,7 @@ from zarr.storage import MemoryStore
 
 from zarr_octree.codec import (
     _FOOT,
+    _HEAD,
     FOOTER_MAGIC,
     INDEX_VERSION,
     InvalidIndex,
@@ -81,6 +82,18 @@ def test_a_data_region_of_the_wrong_size_is_refused():
     with pytest.raises(InvalidIndex, match="data region"):
         index_from_shard(b"\x01" * 9 + index, CPS)  # one byte more than the chunks hold
     assert index_from_shard(b"\x01" * 9 + index, CPS, whole=False).codes.tolist() == [0, 1]  # a tail can't tell
+
+
+@pytest.mark.parametrize("lengths", [[2**64 - 8, 16], [16, 2**64 - 8], [2**63, 2**63, 8]])
+def test_lengths_that_overflow_are_refused(lengths):
+    """Their sum wraps around to the size of the data, so only the overflow gives them away."""
+    n = len(lengths)
+    body = (
+        _HEAD.pack(b"ZOSI", INDEX_VERSION, 3, 2, 8, n, 1) + np.arange(n, dtype="<u2").tobytes() + np.array(lengths, "<u8").tobytes()
+        + np.array([0, n], "<u4").tobytes() + np.ones(1).tobytes()
+    )
+    with pytest.raises(InvalidIndex, match="overflow"):
+        index_from_shard(b"\x01" * 8 + _with_crc(body), CPS)
 
 
 def test_a_damaged_index_fails_its_checksum():

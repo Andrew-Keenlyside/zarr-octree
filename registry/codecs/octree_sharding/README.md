@@ -187,7 +187,7 @@ other way to learn that size.  Like the compression level of `zstd` or `gzip`,
   `chunk_shape`, where `n` is the number of dimensions.
 - **bits** `b = max(1, bit_length(max(s) − 1))`: a shard is addressed as a
   block of `2^b` inner chunks along every axis.  `n · b` MUST NOT exceed 64,
-  and `n` MUST NOT exceed 255.  Chunks per shard need not be powers of two or
+  and `n` MUST be between 1 and 255.  Chunks per shard need not be powers of two or
   equal along every axis: the block then extends past the shard, and codes of
   positions outside it never occur.  For example, `s = (3, 3, 3)` gives
   `b = 2`, and a code whose coordinate is 3 on any axis is invalid.
@@ -270,7 +270,7 @@ new version number and an entry in the [change log](#change-log).
    - `w` is 4 or 8, and the index size equals the size its counts imply;
    - the codes are strictly increasing, and every code decodes to a
      coordinate inside the shard (below `s` on every axis);
-   - every length is positive;
+   - every length is positive, and their sum is below `2^64`;
    - `r = 0` exactly when `m = 0`, the run starts begin at 0, end at `m` and
      increase strictly;
    - when the whole shard is read, the inner chunks' lengths sum to the size

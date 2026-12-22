@@ -204,6 +204,9 @@ def decode_index(body: bytes, chunks_per_shard: tuple[int, ...]) -> ShardIndex:
         raise _bad("run table does not partition the chunks")
     offsets = np.zeros(n, np.uint64)
     np.cumsum(lengths[:-1], out=offsets[1:])
+    ends = offsets + lengths
+    if (ends < offsets).any() or (offsets[1:] < offsets[:-1]).any():
+        raise _bad("chunk lengths overflow 64 bits")
     index = ShardIndex(tuple(chunks_per_shard), codes, offsets, lengths, run_start, run_weight)
     if n and (index.coords >= np.asarray(chunks_per_shard)).any():
         raise _bad("a code lies outside the shard")
@@ -316,6 +319,8 @@ class OctreeShardingCodec(ShardingCodec):
         if codecs:
             kwargs["codecs"] = codecs
         super().__init__(**kwargs)
+        if not self.chunk_shape:
+            raise ValueError("octree_sharding needs an array of at least one dimension")
         if layout is None:
             layout = "runs" if min_weight is not None or max_weight is not None else "octree"
         min_weight = 0 if min_weight is None else min_weight
@@ -519,6 +524,8 @@ class OctreeShardingCodec(ShardingCodec):
             max_gap=getattr(shard_spec.config, "sharding_coalesce_max_gap_bytes", MAX_GAP_BYTES),
             max_bytes=getattr(shard_spec.config, "sharding_coalesce_max_bytes", MAX_COALESCED_BYTES),
         )
+        if shard_dict is None:
+            return None
         await self._read_into(shard_spec, shard_dict, projections, out)
         return out.reshape(indexer.sel_shape) if hasattr(indexer, "sel_shape") else out
 
@@ -529,11 +536,13 @@ class OctreeShardingCodec(ShardingCodec):
         wanted: set[tuple[int, ...]],
         max_gap: int = MAX_GAP_BYTES,
         max_bytes: int = MAX_COALESCED_BYTES,
-    ) -> dict:
+    ) -> dict | None:
         """The stored chunks among ``wanted``: one byte range per run touched, nearby ranges merged into one request.
 
         Within a run the range spans only from the first to the last wanted
-        chunk.  Ranges merge by :func:`merge_ranges`.
+        chunk.  Ranges merge by :func:`merge_ranges`.  ``None`` if the shard is
+        gone (deleted since its index was read), so that it reads as missing
+        as a whole rather than in part.
         """
         if not wanted or not len(index.codes):
             return {}
@@ -552,7 +561,7 @@ class OctreeShardingCodec(ShardingCodec):
         out = {}
         for (lo, hi, inside), buf in zip(requests, bufs):
             if buf is None:
-                continue
+                return None
             if len(buf) != hi - lo:
                 raise _bad(f"byte range {lo}-{hi} lies past the end of the shard")
             for i in np.concatenate([members[k] for k in inside]):

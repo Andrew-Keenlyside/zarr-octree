@@ -342,3 +342,33 @@ def test_the_synchronous_sharding_methods_refuse_instead_of_writing_dense_shards
     for name in ("_decode_sync", "_encode_sync", "_decode_partial_sync", "_encode_partial_sync"):
         with pytest.raises(NotImplementedError, match="synchronous"):
             getattr(codec, name)(None, None)
+
+
+# -- edge cases ---------------------------------------------------------------------------
+
+
+def test_a_shard_deleted_after_its_index_was_read_reads_as_missing_as_a_whole():
+    data = np.arange(1, 257, dtype="uint16").reshape(16, 16)
+    codec = OctreeShardingCodec(chunk_shape=(2, 2), codecs=[BytesCodec()], target=8)
+    store = MemoryStore()
+    arr = zarr.create_array(store, name="a", shape=(16, 16), chunks=(16, 16), serializer=codec, compressors=None, dtype="uint16")
+    arr[...] = data
+    blob = shard_objects(store, "a")["a/c/0/0"]
+    index = index_from_shard(blob, (8, 8))
+
+    class Going(_Object):
+        """Its first range is served, the rest are not."""
+        calls = 0
+
+        async def get(self, prototype, byte_range=None):
+            self.calls += 1
+            return await super().get(prototype, byte_range) if self.calls == 1 else None
+
+    going = Going(blob)
+    assert sync(codec._fetch_chunks(going, index, {(0, 0), (7, 7)}, max_gap=0)) is None
+    assert going.calls == 2
+
+
+def test_an_array_without_dimensions_is_refused_clearly():
+    with pytest.raises(ValueError, match="at least one dimension"):
+        OctreeShardingCodec(chunk_shape=(), codecs=[BytesCodec()])
