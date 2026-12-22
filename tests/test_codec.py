@@ -13,7 +13,7 @@ from zarr.core.buffer import default_buffer_prototype
 from zarr.core.sync import sync
 from zarr.storage import MemoryStore
 
-from zarr_octree.codec import OctreeShardingCodec, dense_rows, index_from_shard, index_read_nbytes
+from zarr_octree.codec import InvalidIndex, OctreeShardingCodec, dense_rows, index_from_shard, index_read_nbytes, merge_ranges
 from zarr_octree.instrument import CountingStore
 
 
@@ -121,9 +121,12 @@ def test_metadata_names_the_codec_and_a_reader_without_it_refuses():
     codec = meta["codecs"][0]
     assert codec["name"] == "octree_sharding"
     assert codec["configuration"]["layout"] == {"name": "runs", "configuration": {"min_weight": 10, "max_weight": 20, "unit": "bytes"}}
-    # A fresh interpreter that has not imported zarr_octree (and has no entry point for it).
+    # A fresh interpreter in which zarr finds no entry point for the codec, installed or not.
     code = (
-        "import json, sys, zarr\n"
+        "import importlib.metadata as md, json, sys\n"
+        "found = md.entry_points\n"
+        "md.entry_points = lambda **kw: md.EntryPoints(e for e in found(**kw) if 'zarr_octree' not in e.value)\n"
+        "import zarr\n"
         "from zarr.storage import MemoryStore\n"
         "from zarr.core.buffer import default_buffer_prototype as p\n"
         "from zarr.core.sync import sync\n"
@@ -132,9 +135,6 @@ def test_metadata_names_the_codec_and_a_reader_without_it_refuses():
         "try:\n    zarr.open_array(s, path='a', mode='r')\nexcept Exception as e:\n    print('refused', type(e).__name__)\n"
         "else:\n    print('opened')\n"
     )
-    probe = "import importlib.metadata as md; print(any(e.name in ('octree_sharding', 'zarr_octree_sharding') for e in md.entry_points(group='zarr.codecs')))"
-    if subprocess.run([sys.executable, "-I", "-c", probe], capture_output=True, text=True, check=False).stdout.strip() == "True":
-        pytest.skip("zarr_octree is installed with its entry point in this environment; zarr would load it")
     r = subprocess.run([sys.executable, "-I", "-c", code], input=json.dumps(meta), capture_output=True, text=True, check=False)
     assert r.stdout.startswith("refused"), r.stdout + r.stderr
 
@@ -229,3 +229,116 @@ def test_a_shard_deleted_between_the_two_index_reads_reads_as_missing():
     getter = Getter()
     assert sync(OctreeShardingCodec(chunk_shape=(1, 1, 1))._load_index(getter, cps)) is None
     assert getter.calls == 2
+
+
+# -- requests -----------------------------------------------------------------------
+
+
+def test_merge_ranges():
+    ranges = [(0, 10), (10, 20), (25, 30), (100, 110), (110, 400)]
+    assert merge_ranges(ranges, 5, 1_000) == [(0, 30, [0, 1, 2]), (100, 400, [3, 4])]
+    assert merge_ranges(ranges, 0, 1_000) == [(0, 20, [0, 1]), (25, 30, [2]), (100, 400, [3, 4])]
+    assert merge_ranges(ranges, 1_000, 30) == [(0, 30, [0, 1, 2]), (100, 110, [3]), (110, 400, [4])]  # a long range stays whole
+    assert merge_ranges([], 5, 5) == []
+
+
+def test_a_box_over_many_runs_takes_few_requests():
+    data = np.random.default_rng(0).normal(size=(32, 32, 32)).astype("float32")
+    inner = MemoryStore()
+    codec = OctreeShardingCodec(chunk_shape=(4, 4, 4), codecs=[BytesCodec()], target=256)  # a run is one inner chunk
+    zarr.create_array(inner, name="a", shape=data.shape, chunks=data.shape, serializer=codec, compressors=None, dtype="float32")[...] = data
+    counter = CountingStore(inner)
+    arr = zarr.open_array(counter, path="a", mode="r")
+    counter.counts.reset()
+    np.testing.assert_array_equal(arr[:28, :28, :28], data[:28, :28, :28])  # 343 runs
+    assert counter.counts.gets <= 3
+
+
+@pytest.mark.parametrize("max_gap", [0, 100, 1 << 20])
+def test_merging_returns_the_same_chunks(max_gap):
+    cells = point_cells()
+    store = MemoryStore()
+    write_cells(sharded(store, layout="octree", target=500), cells)
+    _, blob = max(shard_objects(store).items(), key=lambda kv: len(kv[1]))
+    index = index_from_shard(blob, (16, 16, 16))
+    wanted = {tuple(int(x) for x in c) for c in index.coords[::3]} | {(0, 0, 0)}
+    got = sync(OctreeShardingCodec(chunk_shape=(1, 1, 1))._fetch_chunks(_Object(blob), index, wanted, max_gap=max_gap, max_bytes=2_000))
+    at = {tuple(int(x) for x in c): (int(o), int(n)) for c, o, n in zip(index.coords, index.offsets, index.lengths)}
+    assert {c: b.to_bytes() for c, b in got.items()} == {c: blob[at[c][0]:sum(at[c])] for c in wanted if c in at}
+
+
+class _Object:
+    """One stored object, read by byte range."""
+
+    def __init__(self, blob):
+        self.blob = blob
+
+    async def get(self, prototype, byte_range=None):
+        b = self.blob
+        if hasattr(byte_range, "suffix"):
+            b = b[-byte_range.suffix:]
+        elif byte_range is not None:
+            b = b[byte_range.start:byte_range.end]
+        return prototype.buffer.from_bytes(b)
+
+
+# -- readers of whole runs and of the index -------------------------------------------
+
+
+def test_read_runs_returns_every_run_with_its_chunks():
+    cells = point_cells()
+    store = MemoryStore()
+    codec = sharded(store, layout="octree", target=2_000).metadata.codecs[0]
+    write_cells(zarr.open_array(store, path="pts"), cells)
+    _, blob = max(shard_objects(store).items(), key=lambda kv: len(kv[1]))
+    index = index_from_shard(blob, (16, 16, 16))
+    runs = sync(codec.read_runs(_Object(blob), (16, 16, 16)))
+    assert [r for _, r, _ in runs] == list(range(len(index.run_weight))) and len(runs) > 1
+    seen = {}
+    for ix, r, chunks in runs:
+        assert sum(len(b) for b in chunks.values()) == ix.run_weight[r]  # unit "bytes"
+        assert not seen.keys() & chunks.keys()
+        seen.update({c: b.to_bytes() for c, b in chunks.items()})
+    assert seen == {tuple(int(x) for x in c): blob[int(o):int(o + n)] for c, o, n in zip(index.coords, index.offsets, index.lengths)}
+
+
+def test_read_runs_of_a_missing_and_of_a_short_shard():
+    codec = OctreeShardingCodec(chunk_shape=(1, 1, 1))
+
+    class Missing:
+        async def get(self, prototype, byte_range=None):
+            return None
+
+    assert sync(codec.read_runs(Missing(), (4, 4, 4))) == []
+    store = MemoryStore()
+    write_cells(sharded(store), point_cells())
+    blob = next(iter(shard_objects(store).values()))
+    index_only = blob[int(index_from_shard(blob, (16, 16, 16)).lengths.sum()):]
+    with pytest.raises(InvalidIndex, match="past the end"):
+        sync(codec.read_runs(_Object(index_only), (16, 16, 16)))
+
+
+def test_dense_rows_locate_every_chunk_and_its_run():
+    cells = point_cells()
+    store = MemoryStore()
+    write_cells(sharded(store, layout="octree", target=2_000), cells)
+    blob = shard_objects(store)["pts/c/0/0/0"]
+    index = index_from_shard(blob, (16, 16, 16))
+    none = np.iinfo(np.uint64).max
+    rows = dense_rows(blob, (16, 16, 16), runs=True)
+    assert rows.shape == (16**3, 3) and rows.dtype == np.uint64
+    np.testing.assert_array_equal(dense_rows(blob, (16, 16, 16)), rows[:, :2])
+    at = np.ravel_multi_index(tuple(index.coords.T), (16, 16, 16))
+    np.testing.assert_array_equal(rows[at], np.stack([index.offsets, index.lengths, index.run_of().astype(np.uint64)], 1))
+    assert (np.delete(rows, at, axis=0) == none).all()
+
+
+# -- zarr's synchronous path ------------------------------------------------------------
+
+
+def test_the_synchronous_sharding_methods_refuse_instead_of_writing_dense_shards():
+    codec = OctreeShardingCodec(chunk_shape=(2, 2), codecs=[BytesCodec()])
+    assert codec._sync_capable is False
+    for name in ("_decode_sync", "_encode_sync", "_decode_partial_sync", "_encode_partial_sync"):
+        with pytest.raises(NotImplementedError, match="synchronous"):
+            getattr(codec, name)(None, None)

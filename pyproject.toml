@@ -12,7 +12,7 @@ license-files = ["LICENSE"]
 readme = "README.md"
 authors = [{name = "Andrew Keenlyside"}]
 classifiers = ["Programming Language :: Python :: 3", "Topic :: Scientific/Engineering"]
-dependencies = ["zarr>=3.2", "numpy", "google-crc32c>=1.5"]  # the codec builds on zarr 3.2 sharding internals
+dependencies = ["zarr>=3.2,<3.5", "numpy", "google-crc32c>=1.5"]  # the codec builds on zarr's private sharding internals: raise the cap once a new zarr passes the tests
 
 [project.entry-points."zarr.codecs"]
 octree_sharding = "zarr_octree.codec:OctreeShardingCodec"

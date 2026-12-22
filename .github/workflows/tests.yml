@@ -19,8 +19,8 @@ jobs:
       fail-fast: false
       matrix:
         python: ['3.12', '3.13']
-        # The codec builds on zarr's sharding internals, so new zarr releases
-        # are tested as they come: the oldest supported and the newest.
+        # The codec builds on zarr's sharding internals: the oldest supported
+        # zarr, and the newest under the cap in pyproject.toml.
         zarr: ['zarr==3.2.*', 'zarr']
     steps:
       - uses: actions/checkout@v4
@@ -28,6 +28,21 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: pip install '${{ matrix.zarr }}' -e '.[test]'
+      - run: pytest -q
+
+  newest-zarr:
+    # The newest zarr even above the cap in pyproject.toml: when this fails, a
+    # release has changed something the codec uses; when it passes, raise the cap.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: pip install -e '.[test]'
+      - run: pip install --upgrade zarr
       - run: pytest -q
 
   lint:

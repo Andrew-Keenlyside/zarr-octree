@@ -31,7 +31,7 @@ chunk.  For a sparse array that index can be larger than the data: a shard of
 The run table records a grouping of the chunks that the writer chose, such as
 octree leaves of about equal weight.  Consumers that work in bounded units
 (GPU batches, graph partitions) can take whole runs, and a reader can fetch a
-run's wanted chunks with one byte range.  A `sharding_indexed` writer may also
+run's wanted chunks with one byte range, or merge the ranges of nearby runs.  A `sharding_indexed` writer may also
 store its chunks in Z-order, but its index cannot record the grouping.
 
 On a clustered point cloud of 2 M points in a 128³ grid of cells, with one
@@ -141,21 +141,45 @@ The codecs each inner chunk is encoded with, as for `sharding_indexed`.
 How a writer groups inner chunks into runs.  It only steers writers; decoding
 never depends on it.  Readers MUST NOT reject an array because they do not
 support its `layout` or its `unit`.  Writers SHOULD follow it when they
-support it, and MAY group runs by another rule when they do not.
+support it, and MAY group runs by another rule when they do not.  An
+implementation that rewrites the array metadata MUST keep a `layout` it does
+not support unchanged.
 
-The value is an object `{"name": ..., "configuration": {...}}`:
+The value is an object with a string `name` and an optional `configuration`
+object.  This document defines two names:
 
-- `{"name": "octree", "configuration": {"target": T, "unit": U}}`: the runs are
-  the leaves of an octree aimed at weight `T` (see [Writing](#writing)).
-  `target` is a positive number; the default is `100000`.
-- `{"name": "runs", "configuration": {"min_weight": A, "max_weight": B, "unit": U}}`:
-  the runs are Z-order runs with weights between `A` and `B`, `0 <= A <= B`,
-  `B > 0`.
+- `"octree"`: the runs are the leaves of an octree aimed at weight `target`
+  (see [Writing](#writing)).
+
+  | Field | Type | Default |
+  | - | - | - |
+  | `target` | number, greater than 0 | `100000` |
+  | `unit` | string | `"bytes"` |
+
+- `"runs"`: the runs are Z-order runs with weights between `min_weight` and
+  `max_weight`.
+
+  | Field | Type | Default |
+  | - | - | - |
+  | `min_weight` | number, at least 0 and at most `max_weight` | `0` |
+  | `max_weight` | number, greater than 0 | `1048576` |
+  | `unit` | string | `"bytes"` |
+
+The configuration of these two names MUST NOT hold other fields.  Any other
+name is a layout the reader does not support, with a configuration it ignores.
 
 `unit` names what a weight counts.  `"bytes"`, the default, is the encoded
 length of an inner chunk.  Other values are defined by implementations (for
 example, the number of points a chunk holds).  Without `layout`, a writer MAY
 group runs as it likes.
+
+*Non-normative: why a writer setting is in the metadata.*  The
+`sharding_indexed` specification keeps its write strategy (the order of chunks,
+the use of free space) out of the metadata, as specific to an implementation.
+Runs differ: they are recorded in every shard and consumers work in them, so shards written at different times, by different programs,
+should be cut to the same size.  A program that appends to an array has no
+other way to learn that size.  Like the compression level of `zstd` or `gzip`,
+`layout` records how the data were encoded and is never needed to decode them.
 
 ## Terms
 
@@ -274,13 +298,19 @@ Changing part of a shard rewrites the whole shard, as with
 
 *Non-normative: a writer may group runs by any rule.*
 
-Start from the shard's root block (`b` levels).  A block heavier than `target`,
-holding more than one stored chunk, is split into its `2^n` children when its
-occupied children are on average closer to `target` in log weight than the
-block itself.  Otherwise the block is a leaf.  Every leaf is an aligned octree
-block, so it is a range of consecutive codes: the leaves in code order are the
-runs.  No weight is a hard bound, so leaf weights spread on both sides of
-`target`.
+Start from the shard's root block (`b` levels).  A block no heavier than
+`target`, or holding one stored chunk, is a leaf.  For any other block:
+
+1. if only one of its `2^n` children holds stored chunks, go on with that child;
+2. otherwise, split it into its children if it is heavier than `4 · target`, or
+   if its occupied children are on average closer to `target` in log weight
+   than the block itself;
+3. otherwise it is a leaf.
+
+Every leaf is an aligned octree block, so it is a range of consecutive codes:
+the leaves in code order are the runs.  A run weighs at most `4 · target`
+unless it is a single chunk.  Runs can be much lighter than `target`: a split
+that isolates a dense region also isolates the sparse blocks beside it.
 
 ### The `runs` layout
 
@@ -349,8 +379,12 @@ Before registration, the implementation wrote this format under the name
 `zarr_octree_sharding`, with a flat configuration (`version`: `2`, `layout` as
 a string, and the layout's fields beside it) and index version 2.  Version 2
 differs from version 3 only in its checksum: CRC-32 (ISO-HDLC, as in zlib)
-instead of CRC-32C.  Implementations MAY read that name and index version 2,
-and MUST NOT write either.
+instead of CRC-32C.
+
+Implementations MAY support such arrays, and MUST NOT create new ones.  An
+implementation that modifies one MUST keep it in its format: the legacy name
+and configuration in the metadata, and index version 2 in the shards it writes.
+An array named `octree_sharding` holds index version 3 only.
 
 ## Implementations
 

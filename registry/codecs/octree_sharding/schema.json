@@ -61,6 +61,18 @@
               },
               "required": ["name"],
               "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "not": { "enum": ["octree", "runs"] }
+                },
+                "configuration": { "type": "object" }
+              },
+              "required": ["name"],
+              "additionalProperties": false
             }
           ]
         }
